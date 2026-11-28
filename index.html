@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>文件翻譯工具</title>
+<meta name="theme-color" content="#1f6feb">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="文件翻譯">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--fg:#1d2430;--mut:#6a7383;--line:#dde1e7;--acc:#1f6feb;--acc2:#e8f0fe;--ok:#1a7f37;--warn:#b35900;--err:#c62828}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171c;--card:#1d2128;--fg:#e6e9ee;--mut:#9aa3b1;--line:#333a45;--acc:#5b9dff;--acc2:#1f2b3d;--ok:#4cc26a;--warn:#f0a040;--err:#ff6b6b}}
@@ -38,38 +44,55 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{background:transparent;color:var(--fg);border-radius:0;padding:6px 12px;font-size:14px}
 .seg button.on{background:var(--acc);color:#fff}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 18px}
+.row label{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.row label span{white-space:nowrap;color:var(--mut);font-size:14px;min-width:4.5em}
+.row select{flex:1;min-width:0;padding:9px 10px}
+.row label.chk{justify-content:flex-start}
+#go{width:100%;padding:13px;font-size:16px;font-weight:600}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--mut);margin-top:6px}
+#upd{position:relative}
+#upd.new::after{content:'';position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:var(--err)}
+@media (max-width:560px){
+  main{padding:14px 14px 40px}
+  h1{font-size:19px}
+  .seg button{padding:5px 10px;font-size:13px}
+  .sub{font-size:12.5px;margin-bottom:12px}
+  #drop{padding:18px 10px}#drop b{font-size:15px}
+  .card{padding:14px}
+}
 </style>
 </head>
 <body>
 <main>
 <div class="top"><h1>文件翻譯工具</h1><div class="seg" id="uiLang"><button data-l="zh">中文</button><button data-l="ja">日本語</button></div></div>
-<p class="sub">Word・Excel・PowerPoint・PDF ／ 中文 ⇄ 日本語 ⇄ English ／ 檔案只在這台電腦的瀏覽器裡處理，不會上傳保存</p>
+<p class="sub">Word・Excel・PowerPoint・PDF ／ 中・日・英 互譯</p>
 
-<div id="drop" tabindex="0"><b>把檔案拖到這裡，或點一下選檔案</b><small>.docx .xlsx .pptx .pdf（可一次多個）／ファイルをドロップ</small></div>
+<div id="drop" tabindex="0"><b>點這裡選檔案（電腦可直接拖進來）</b><small>.docx .xlsx .pptx .pdf（可一次多個）</small></div>
 <input id="pick" type="file" multiple accept=".docx,.xlsx,.pptx,.pdf" hidden>
 <ul id="files"></ul>
 
 <div class="card">
   <div class="row">
-    <label>原文語言 <select id="src">
+    <label><span>原文語言</span><select id="src">
       <option value="auto">自動判斷</option>
       <option value="zh">中文</option>
       <option value="ja">日本語</option>
       <option value="en">English</option>
     </select></label>
-    <label>→ 翻成 <select id="tgt">
+    <label><span>翻成</span><select id="tgt">
       <option value="ja">日本語</option>
       <option value="zh">中文（繁體）</option>
       <option value="en">English</option>
       <option value="none">不翻譯，只轉檔</option>
     </select></label>
-    <label>PDF 轉成 <select id="pdfFmt">
+    <label><span>PDF 轉成</span><select id="pdfFmt">
       <option value="auto">自動判斷原本格式</option>
       <option value="docx">Word</option>
       <option value="pptx">PowerPoint</option>
       <option value="xlsx">Excel</option>
     </select></label>
-    <label><input type="checkbox" id="bi" checked> 另外產生原文對照檔</label>
+    <label class="chk"><input type="checkbox" id="bi" checked> 另外產生原文對照檔</label>
   </div>
   <div style="margin-top:14px"><button id="go" disabled>開始</button></div>
   <div class="bar"><i id="bar"></i></div>
@@ -79,7 +102,8 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <div class="card hidden" id="outCard"><b>完成，點一下下載</b><div id="out"></div></div>
 
 <p class="note">翻譯用 Gemini（套用配管名詞對照表），Gemini 無法使用時自動改用 Google 翻譯，並在對照檔標成黃色。圖片裡的文字不翻譯。PDF 轉檔不使用 AI，複雜的版面可能會有些跑位。</p>
-<p class="note" id="ver" style="text-align:right"></p>
+<p class="note">檔案只在這台裝置的瀏覽器裡處理，不會上傳保存。</p>
+<div class="foot"><span id="ver"></span><button class="sec" id="upd">🔄 更新版本</button></div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -89,7 +113,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28e';
+const VERSION='2026-11-28f';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -386,7 +410,7 @@ $('#go').onclick=async()=>{SRC=$('#src').value;if(SRC===$('#tgt').value)return l
   prog(1);if(usage.inp)log('Gemini 用量：輸入 '+usage.inp.toLocaleString()+' / 輸出 '+usage.out.toLocaleString()+' tokens');$('#go').disabled=false};
 // ---------- 介面語言(中文／日本語) ----------
 const JA=[
-['檔案只在這台電腦的瀏覽器裡處理，不會上傳保存','ファイルはこのPCのブラウザ内だけで処理され、アップロード・保存されません'],
+['檔案只在這台裝置的瀏覽器裡處理，不會上傳保存。','ファイルはこの端末のブラウザ内だけで処理され、アップロード・保存されません。'],['點這裡選檔案（電腦可直接拖進來）','タップしてファイルを選択（PCはドロップ可）'],['中・日・英 互譯','中・日・英の相互翻訳'],['🔄 有新版本，點這裡更新','🔄 新しいバージョンがあります（更新）'],['🔄 更新版本','🔄 最新版に更新'],['更新中…','更新中…'],
 ['把檔案拖到這裡，或點一下選檔案','ここにファイルをドロップ、またはクリックして選択'],['（可一次多個）','（複数可）'],['／ファイルをドロップ',''],
 ['翻譯用 Gemini（套用配管名詞對照表），Gemini 無法使用時自動改用 Google 翻譯，並在對照檔標成黃色。圖片裡的文字不翻譯。PDF 轉檔不使用 AI，複雜的版面可能會有些跑位。','翻訳は Gemini（配管用語対照表を適用）。Gemini が使えないときは自動で Google 翻訳に切り替え、対訳ファイルで黄色に表示します。画像内の文字は翻訳しません。PDF の変換は AI を使わないため、複雑なレイアウトは多少ずれることがあります。'],
 ['文件翻譯工具','ドキュメント翻訳ツール'],['原文語言和目標語言相同','翻訳元と翻訳先が同じです'],['原文語言','翻訳元'],['翻成','翻訳先'],['自動判斷原本格式','元の形式を自動判定'],['自動判斷','自動判定'],
@@ -413,6 +437,15 @@ document.querySelectorAll('#uiLang button').forEach(b=>b.onclick=()=>{UIL=b.data
 new MutationObserver(ms=>{for(const m of ms)m.addedNodes.forEach(n=>{if(!(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('#files,#out')))locNode(n)})}).observe($('#log'),{childList:true,subtree:true});
 applyUI();
 $('#ver').textContent='版本 '+VERSION;applyUI();
+// ---------- 更新版本 ----------
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+async function latestVer(){try{const t=await (await fetch('index.html?t='+Date.now(),{cache:'no-store'})).text();return (t.match(/const VERSION='([^']+)'/)||[])[1]||''}catch(e){return ''}}
+latestVer().then(v=>{if(v&&v>VERSION){$('#upd').classList.add('new');$('#upd').textContent=U('🔄 有新版本，點這裡更新')}});
+$('#upd').onclick=async()=>{$('#upd').disabled=true;$('#upd').textContent=U('更新中…');
+  try{if('caches' in window)for(const k of await caches.keys())await caches.delete(k);if(navigator.serviceWorker)for(const r of await navigator.serviceWorker.getRegistrations())await r.update().catch(()=>{})}catch(e){}
+  location.replace(location.pathname+'?v='+Date.now())};
+// 更新後の ?v= はアドレスから消す
+try{const u=new URL(location.href);if(u.searchParams.has('v')){u.searchParams.delete('v');history.replaceState(null,'',u.pathname+u.search)}}catch(e){}
 </script>
 </body>
 </html>
