@@ -115,7 +115,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28g';
+const VERSION='2026-11-28h';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -283,6 +283,18 @@ async function pdfPage(pdf,n){const page=await pdf.getPage(n);const vp=page.getV
       const bullet=/^([•・●■□◆◇○\-－*※]|\(?\d+[.)、．]|[①-⑳]|[一二三四五六七八九十]+[、．])/.test(c.s);
       if(same&&!(prev.lines.length>1&&ended)&&!(prev.lines.length===1&&ended&&/[。．.!?！？]$/.test(last.s))&&!bullet){prev.lines.push(c);prev.x2=Math.max(prev.x2,c.x2);prev.s=joinCJK(prev.s,c.s);continue}}
     blocks.push({type:'p',x:c.x,x2:c.x2,y:L.y,fs:c.fs,lines:[c],s:c.s})}
+  // PPT 用:欄(セル)ごとに縦につながる行をまとめる(表の中で折り返した文も 1 つの文として訳す)
+  const cblocks=[];
+  for(const L of ls)for(const c of chunks(L,0.6)){let best=null;
+    for(const B of cblocks){const last=B.lines[B.lines.length-1];const gap=c.y-last.y;
+      if(gap<=0||gap>Math.max(B.fs,c.fs)*1.75||Math.abs(c.fs-B.fs)>B.fs*0.2)continue;
+      const left=Math.abs(c.x-B.x)<B.fs*0.8,inside=c.x>=B.x-B.fs*0.5&&c.x2<=B.x2+B.fs*1.5&&c.x<B.x+B.fs*3;
+      if(!(left||inside))continue;
+      if(/[。．.!?！？:：]$/.test(last.s)&&last.x2<B.x2-B.fs)continue;
+      if(/^([•・●■□◆◇○\-－*※]|\(?\d+[.)、．]|[①-⑳])/.test(c.s))continue;
+      if(!best||last.y>best.lines[best.lines.length-1].y)best=B}
+    if(best){best.lines.push(c);best.x2=Math.max(best.x2,c.x2);best.x=Math.min(best.x,c.x);best.s=joinCJK(best.s,c.s)}
+    else cblocks.push({type:'p',x:c.x,x2:c.x2,y:c.y,fs:c.fs,lines:[c],s:c.s})}
   // 画像の位置(オペレーターリストから)
   const imgs=[];let vec=0;
   try{const ol=await page.getOperatorList();const O=pdfjsLib.OPS;let ctm=[1,0,0,1,0,0];const st=[];
@@ -294,11 +306,54 @@ async function pdfPage(pdf,n){const page=await pdf.getPage(n);const vp=page.getV
         const m=U.transform(vp.transform,ctm);const P=[[0,0],[1,0],[0,1],[1,1]].map(p=>U.applyTransform(p,m));
         const x=Math.max(0,Math.min(...P.map(p=>p[0]))),y=Math.max(0,Math.min(...P.map(p=>p[1]))),x2=Math.min(W,Math.max(...P.map(p=>p[0]))),y2=Math.min(H,Math.max(...P.map(p=>p[1])));
         if(x2-x>12&&y2-y>12)imgs.push({x,y,w:x2-x,h:y2-y})}}}catch(e){}
-  return {page,W,H,blocks,lines:ls,imgs,vec,nText:items.length}}
+  return {page,W,H,blocks,cblocks,lines:ls,imgs,vec,nText:items.length}}
 // 文字を消した画面(画像・線・背景だけ)と、元の画面を描く
 async function pdfRender(pg,scale,noText){const vp=pg.page.getViewport({scale});const cv=document.createElement('canvas');cv.width=Math.ceil(vp.width);cv.height=Math.ceil(vp.height);
   const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);if(noText){ctx.fillText=()=>{};ctx.strokeText=()=>{}}
   await pg.page.render({canvasContext:ctx,viewport:vp}).promise;return cv}
+// PPT 用:四角・線は図形として記録、画像は個別に切り出し、それ以外(曲線など)だけ背景に残す
+function solidColor(st,alpha){if(typeof st!=='string')return null;let m;
+  if((m=st.match(/^#([0-9a-f]{6})$/i)))return {c:m[1].toUpperCase(),a:alpha};
+  if((m=st.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i)))return {c:(m[1]+m[1]+m[2]+m[2]+m[3]+m[3]).toUpperCase(),a:alpha};
+  if((m=st.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/i))){const h=v=>(+v).toString(16).padStart(2,'0');return {c:(h(m[1])+h(m[2])+h(m[3])).toUpperCase(),a:alpha*(m[4]==null?1:+m[4])}}
+  return null}
+async function pdfRenderShapes(pg,scale){const vp=pg.page.getViewport({scale});const cv=document.createElement('canvas');cv.width=Math.ceil(vp.width);cv.height=Math.ceil(vp.height);
+  const ctx=cv.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.fillText=()=>{};ctx.strokeText=()=>{};
+  const ev=[];let subs=[],cur=null,complex=false;const LIMIT=2500;
+  const o={};for(const k of ['beginPath','moveTo','lineTo','closePath','bezierCurveTo','quadraticCurveTo','arc','arcTo','ellipse','rect','fill','stroke','drawImage','fillRect'])o[k]=ctx[k].bind(ctx);
+  const T=()=>{const m=ctx.getTransform();return [p=>[m.a*p[0]+m.c*p[1]+m.e,m.b*p[0]+m.d*p[1]+m.f],Math.sqrt(Math.abs(m.a*m.d-m.b*m.c))]};
+  const pts=s=>{const p=s.slice();if(p.length>1){const a=p[0],b=p[p.length-1];if(Math.abs(a[0]-b[0])<0.5&&Math.abs(a[1]-b[1])<0.5)p.pop()}return p};
+  const isRect=s=>{const p=pts(s);if(p.length!==4)return false;for(let i=0;i<4;i++){const a=p[i],b=p[(i+1)%4];if(Math.abs(a[0]-b[0])>0.6&&Math.abs(a[1]-b[1])>0.6)return false}return true};
+  const bb=s=>{const xs=s.map(p=>p[0]),ys=s.map(p=>p[1]);const x=Math.min(...xs),y=Math.min(...ys);return {x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y}};
+  const pageBg=r=>r.w>cv.width*0.9&&r.h>cv.height*0.9;
+  ctx.beginPath=()=>{subs=[];cur=null;complex=false;o.beginPath()};
+  ctx.moveTo=(x,y)=>{cur=[T()[0]([x,y])];subs.push(cur);o.moveTo(x,y)};
+  ctx.lineTo=(x,y)=>{if(!cur){cur=[];subs.push(cur)}cur.push(T()[0]([x,y]));o.lineTo(x,y)};
+  ctx.closePath=()=>{if(cur&&cur.length)cur.push(cur[0]);o.closePath()};
+  for(const k of ['bezierCurveTo','quadraticCurveTo','arc','arcTo','ellipse'])ctx[k]=(...a)=>{complex=true;o[k](...a)};
+  ctx.rect=(x,y,w,h)=>{const t=T()[0];cur=[t([x,y]),t([x+w,y]),t([x+w,y+h]),t([x,y+h])];subs.push(cur);cur=null;o.rect(x,y,w,h)};
+  ctx.fill=(...a)=>{const col=solidColor(ctx.fillStyle,ctx.globalAlpha);
+    if(!a.some(v=>typeof Path2D!=='undefined'&&v instanceof Path2D)&&!complex&&col&&subs.length&&subs.length<=80&&subs.every(isRect)&&ev.length<LIMIT){
+      for(const sp of subs){const r=bb(sp);if(pageBg(r)&&col.c==='FFFFFF')continue;ev.push({k:'rect',...r,fill:col})}return}
+    o.fill(...a)};
+  ctx.fillRect=(x,y,w,h)=>{const col=solidColor(ctx.fillStyle,ctx.globalAlpha);const t=T()[0];const s2=[t([x,y]),t([x+w,y]),t([x+w,y+h]),t([x,y+h])];
+    if(col&&isRect(s2)&&ev.length<LIMIT){const r=bb(s2);if(!(pageBg(r)&&col.c==='FFFFFF'))ev.push({k:'rect',...r,fill:col});return}o.fillRect(x,y,w,h)};
+  ctx.stroke=(...a)=>{const col=solidColor(ctx.strokeStyle,ctx.globalAlpha);const lw=Math.max(0.5,ctx.lineWidth*T()[1]);const dash=ctx.getLineDash().length>0;
+    const straight=sp=>{const p=pts(sp);return p.length>=2&&p.length<=40};
+    if(!a.some(v=>typeof Path2D!=='undefined'&&v instanceof Path2D)&&!complex&&col&&subs.length&&subs.length<=200&&subs.every(straight)&&ev.length<LIMIT){
+      for(const sp of subs){if(isRect(sp)){ev.push({k:'box',...bb(sp),line:col,lw,dash});continue}
+        for(let i=0;i+1<sp.length;i++){const [x1,y1]=sp[i],[x2,y2]=sp[i+1];if(Math.hypot(x2-x1,y2-y1)<0.5)continue;ev.push({k:'line',x1,y1,x2,y2,line:col,lw,dash})}}return}
+    o.stroke(...a)};
+  ctx.drawImage=(...a)=>{const img=a[0];let dx,dy,dw,dh;if(a.length===3){dx=a[1];dy=a[2];dw=img.width;dh=img.height}else if(a.length===5){[dx,dy,dw,dh]=a.slice(1)}else{[dx,dy,dw,dh]=a.slice(5)}
+    const [t]=T();const r=bb([t([dx,dy]),t([dx+dw,dy]),t([dx+dw,dy+dh]),t([dx,dy+dh])]);
+    const x=Math.max(0,Math.floor(r.x)),y=Math.max(0,Math.floor(r.y)),w=Math.min(cv.width-x,Math.ceil(r.w+1)),h=Math.min(cv.height-y,Math.ceil(r.h+1));
+    if(w<4||h<4||ev.filter(e=>e.k==='img').length>=60)return o.drawImage(...a);
+    try{const c=document.createElement('canvas');c.width=w;c.height=h;const c2=c.getContext('2d');const m=ctx.getTransform();c2.setTransform(m.a,m.b,m.c,m.d,m.e-x,m.f-y);c2.globalAlpha=ctx.globalAlpha;c2.globalCompositeOperation=ctx.globalCompositeOperation;c2.drawImage(...a);
+      ev.push({k:'img',x,y,w,h,url:c.toDataURL('image/png')})}catch(e){o.drawImage(...a)}};
+  await pg.page.render({canvasContext:ctx,viewport:vp}).promise;
+  // 残った背景(曲線・グラデーションなど)があるか
+  let any=false;try{const sm=document.createElement('canvas');sm.width=200;sm.height=Math.max(1,Math.round(200*cv.height/cv.width));const sc=sm.getContext('2d');sc.drawImage(cv,0,0,sm.width,sm.height);const d=sc.getImageData(0,0,sm.width,sm.height).data;for(let i=0;i<d.length;i+=4)if(d[i]<245||d[i+1]<245||d[i+2]<245){any=true;break}}catch(e){any=true}
+  const bg=any?cv.toDataURL('image/png'):null;cv.width=cv.height=0;return {bg,ev,full:ev.length>=LIMIT}}
 function crop(cv,scale,r){const c=document.createElement('canvas');c.width=Math.max(1,Math.round(r.w*scale));c.height=Math.max(1,Math.round(r.h*scale));c.getContext('2d').drawImage(cv,r.x*scale,r.y*scale,r.w*scale,r.h*scale,0,0,c.width,c.height);return c}
 const toBuf=c=>new Promise(res=>c.toBlob(b=>b.arrayBuffer().then(res),'image/png'));
 // 文字の色:元の画面と文字なし画面の差がある画素の平均色
@@ -340,15 +395,25 @@ async function buildDocx(pages,get,font){const D=docx;const sections=[];
     sections.push({properties:{page:{size:{width:tw(pg.W),height:tw(pg.H),orientation:pg.W>pg.H?D.PageOrientation.LANDSCAPE:D.PageOrientation.PORTRAIT},margin:{top:tw(Math.min(100,Math.max(20,Math.min(pg.H,...pg.blocks.map(b=>b.y-b.fs*1.3),...(pg.imgData||[]).map(m=>m.y))-4))),bottom:tw(36),left:tw(ml),right:tw(ml)}}},children:items.length?items.map(i=>i.p):[new D.Paragraph('')]})}
   return D.Packer.toBlob(new D.Document({sections}))}
 // ---------- PDF → PowerPoint ----------
+const SC_PPT=2;
 async function buildPptx(pages,get,font){const pres=new PptxGenJS();const W=pages[0].W/72,H=pages[0].H/72;pres.defineLayout({name:'PDF',width:W,height:H});pres.layout='PDF';
   for(const pg of pages){const s=pres.addSlide();const sx=W/(pg.W/72),sy=H/(pg.H/72);const k=(v,f)=>v/72*f;
     if(pg.bg)s.addImage({data:pg.bg,x:0,y:0,w:W,h:H});
+    // 図形(四角・線)と画像を元の順番で配置 → PPT 上で個別に編集できる
+    const px=v=>v/(SC_PPT*72);
+    for(const e of pg.ev||[]){
+      if(e.k==='rect'){const o={x:px(e.x)*sx,y:px(e.y)*sy,w:Math.max(0.005,px(e.w)*sx),h:Math.max(0.005,px(e.h)*sy),fill:{color:e.fill.c,transparency:Math.round((1-e.fill.a)*100)},line:{type:'none'}};s.addShape(pres.ShapeType.rect,o)}
+      else if(e.k==='box'){s.addShape(pres.ShapeType.rect,{x:px(e.x)*sx,y:px(e.y)*sy,w:Math.max(0.005,px(e.w)*sx),h:Math.max(0.005,px(e.h)*sy),line:{color:e.line.c,width:Math.round(e.lw/SC_PPT*100)/100,dashType:e.dash?'dash':'solid',transparency:Math.round((1-e.line.a)*100)}})}
+      else if(e.k==='line'){const x=Math.min(e.x1,e.x2),y=Math.min(e.y1,e.y2);s.addShape(pres.ShapeType.line,{x:px(x)*sx,y:px(y)*sy,w:px(Math.abs(e.x2-e.x1))*sx,h:px(Math.abs(e.y2-e.y1))*sy,flipV:(e.x2-e.x1)*(e.y2-e.y1)<0,line:{color:e.line.c,width:Math.round(e.lw/SC_PPT*100)/100,dashType:e.dash?'dash':'solid',transparency:Math.round((1-e.line.a)*100)}})}
+      else if(e.k==='img'){s.addImage({data:e.url,x:px(e.x)*sx,y:px(e.y)*sy,w:px(e.w)*sx,h:px(e.h)*sy})}}
     for(const b of pg.blocks){const parts=b.type==='p'?[{x:b.x,x2:b.x2,s:b.s,n:b.lines.length}]:b.ch.map(c=>({x:c.x,x2:c.x2,s:c.s,n:1}));
       for(const c of parts){const t=get(c.s);const wb=Math.max(c.x2-c.x,b.fs*2);
         // 訳文が元の枠(幅×行数)に収まるまで文字を小さくする(最小 55%)
-        let fs=b.fs;while(fs>b.fs*0.55&&Math.ceil(vw(t)*fs/(wb*1.04))>c.n)fs*=0.95;
-        const one=c.n===1;const wpt=one?Math.max(wb,vw(t)*fs)*1.06+2:wb*1.06+2;
-        s.addText(t,{x:k(c.x,sx),y:k(b.y-b.fs*1.05,sy),w:Math.min(k(wpt,sx),W-k(c.x,sx)),h:k(Math.max(fs*1.25*c.n,b.fs*1.2)+2,sy),fontSize:Math.max(6,Math.round(fs*10)/10),fontFace:font,color:b.color||'000000',margin:0,valign:'top',wrap:!one,lineSpacingMultiple:1.0})}}}
+        // 1 行の文字は右へ伸ばしてよい(最大 1.8 倍・ページ端まで)、複数行は 1 行増えてもよい
+        const one=c.n===1,rb=pg.blocks.filter(o=>o!==b&&o.x>c.x+wb*0.5&&Math.abs(o.y-b.y)<b.fs*1.2).reduce((m,o)=>Math.min(m,o.x),pg.W-12),room=one?Math.max(wb,rb-c.x-6):wb,lines=one?1:c.n+1;
+        let fs=b.fs;while(fs>b.fs*0.6&&Math.ceil(vw(t)*fs*1.08/room)>lines)fs*=0.95;
+        const wpt=one?Math.max(wb,Math.min(room,vw(t)*fs*1.1))+2:wb*1.06+2;const nl=one?1:Math.min(lines,Math.ceil(vw(t)*fs/(wb*1.04))||1);
+        s.addText(t,{x:k(c.x,sx),y:k(b.y-b.fs*1.05,sy),w:Math.min(k(wpt,sx),W-k(c.x,sx)),h:k(Math.max(fs*1.25*nl,b.fs*1.2)+2,sy),fontSize:Math.max(6,Math.round(fs*10)/10),fontFace:font,color:b.color||'000000',margin:0,valign:'top',wrap:!one,lineSpacingMultiple:1.0})}}}
   return pres.write({outputType:'blob'})}
 // ---------- PDF → Excel ----------
 function xlsxLines(pg){return pg.lines.map(L=>({y:L.y,ch:chunks(L,0.3)})).filter(L=>L.ch.length)}
@@ -384,13 +449,14 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   const pages=[];for(let i=1;i<=N;i++){pages.push(await pdfPage(pdf,i));prog(opt.p0+opt.ps*0.1*i/N)}
   const totalText=pages.reduce((a,p)=>a+p.nText,0);
   let [fmt,why]=opt.pdfFmt==='auto'?guessFmt(info,pages):[opt.pdfFmt,'手動選擇'];
+  if(fmt==='pptx')for(const pg of pages)pg.blocks=pg.cblocks;
   log('　'+N+' 頁，轉成 '+{docx:'Word',pptx:'PowerPoint',xlsx:'Excel'}[fmt]+'（'+why+'）');
   if(!totalText)log('　這份 PDF 沒有文字資料（可能是掃描檔），只能保留圖片，無法翻譯','warn');
   // 画像・色
   const SC=2;
   for(const pg of pages){if(fmt==='xlsx')break;const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
     for(const b of pg.blocks){if(!full)break;const x=b.type==='p'?b.x:b.ch[0].x,x2=b.type==='p'?b.x2:b.ch[b.ch.length-1].x2,top=b.y-b.fs,h=b.type==='p'?(b.lines[b.lines.length-1].y-b.y+b.fs*1.2):b.fs*1.2;const c=colorOf(full,bare,SC,x,top,x2-x,h);b.color=nearBlack(c)?'000000':c}
-    if(fmt==='pptx'){pg.bg='data:image/png;base64,'+bare.toDataURL('image/png').split(',')[1]}
+    if(fmt==='pptx'){const sh=await pdfRenderShapes(pg,SC);if(sh.full){pg.bg=bare.toDataURL('image/png')}else{pg.bg=sh.bg;pg.ev=sh.ev}}
     else{const big=pg.imgs.filter(r=>r.w*r.h>pg.W*pg.H*0.85);const list=!pg.nText?[{x:0,y:0,w:pg.W,h:pg.H}]:big.length?[]:pg.imgs;
       pg.imgData=[];for(const r of list.slice(0,30))pg.imgData.push({...r,buf:await toBuf(crop(bare,SC,r))});
       if(big.length&&pg.nText)log('　第 '+(pages.indexOf(pg)+1)+' 頁有整頁背景圖，Word 版不放背景（要保留請選 PowerPoint）','warn')}
