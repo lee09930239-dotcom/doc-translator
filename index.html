@@ -88,13 +88,13 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28c';
+const VERSION='2026-11-28d';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
 const CODE=''; // 中繼設了 PASS 時才需要
 const $=s=>document.querySelector(s);
-const LANG={ja:{name:'日本語（ビジネス文書）',gt:'ja',font:'Yu Gothic'},zh:{name:'繁體中文（台灣用語）',gt:'zh-TW',font:'Microsoft JhengHei'},en:{name:'English',gt:'en',font:'Calibri'}};
+const LANG={ja:{name:'日本語（ビジネス文書）',gt:'ja',font:'Meiryo'},zh:{name:'繁體中文（台灣用語）',gt:'zh-TW',font:'Microsoft JhengHei'},en:{name:'English',gt:'en',font:'Calibri'}};
 const KANA=/[぀-ヿ]/, CJK=/[㐀-鿿豈-﫿]/;
 let files=[];
 
@@ -194,11 +194,34 @@ async function officeOpen(file,kind){const zip=await JSZip.loadAsync(file);const
       const ts=Array.from(P.getElementsByTagNameNS(ns,tt)).filter(t=>{for(let n=t.parentNode;n;n=n.parentNode){if(n.namespaceURI===ns&&n.localName==='rPh')return false;if(n.namespaceURI===ns&&n.localName===pt)return n===P}return false});
       const text=ts.map(t=>t.textContent).join('');if(text.trim())units.push({ts,src:text,label:lab})}}}
   return {zip,docs,units}}
-async function officeBuild(o,kind,tr,font){
-  for(const u of o.units){const r=tr.get(u.src);if(!r||r.t===u.src)continue;u.ts[0].textContent=r.t;u.ts[0].setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');for(let i=1;i<u.ts.length;i++)u.ts[i].textContent=''}
+const XMLNS='http://www.w3.org/XML/1998/namespace';
+function firstChild(el,ns,name){for(const c of el.childNodes)if(c.nodeType===1&&c.namespaceURI===ns&&c.localName===name)return c;return null}
+function insertInOrder(parent,el,order){const i=order.indexOf(el.localName);for(const c of Array.from(parent.childNodes)){if(c.nodeType===1&&order.indexOf(c.localName)>i){parent.insertBefore(el,c);return}}parent.appendChild(el)}
+// 字型を指定(日本語に翻訳するときは メイリオ)
+function setFont(t,kind,font){const run=t.parentNode;if(!run)return;const doc=t.ownerDocument;
+  if(kind==='docx'&&run.localName==='r'){let rp=firstChild(run,NS.w,'rPr');if(!rp){rp=doc.createElementNS(NS.w,'w:rPr');run.insertBefore(rp,run.firstChild)}
+    let f=firstChild(rp,NS.w,'rFonts');if(!f){f=doc.createElementNS(NS.w,'w:rFonts');const st=firstChild(rp,NS.w,'rStyle');rp.insertBefore(f,st?st.nextSibling:rp.firstChild)}
+    for(const a of ['asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme'])f.removeAttributeNS(NS.w,a);for(const a of ['ascii','hAnsi','eastAsia'])f.setAttributeNS(NS.w,'w:'+a,font)}
+  else if(run.namespaceURI===NS.a&&run.localName==='r'){let rp=firstChild(run,NS.a,'rPr');if(!rp){rp=doc.createElementNS(NS.a,'a:rPr');run.insertBefore(rp,run.firstChild)}
+    const ord=['ln','noFill','solidFill','gradFill','blipFill','pattFill','grpFill','effectLst','effectDag','highlight','uLnTx','uLn','uFillTx','uFill','latin','ea','cs','sym','hlinkClick','hlinkMouseOver','rtl','extLst'];
+    for(const n of ['latin','ea']){const o=firstChild(rp,NS.a,n);if(o)rp.removeChild(o);const e=doc.createElementNS(NS.a,'a:'+n);e.setAttribute('typeface',font);insertInOrder(rp,e,ord)}}
+  else if(kind==='xlsx'&&run.localName==='r'){const rp=firstChild(run,NS.s,'rPr');const f=rp&&firstChild(rp,NS.s,'rFont');if(f)f.setAttribute('val',font)}}
+async function officeBuild(o,kind,tr,font,setF){const scale=new Map();
+  for(const u of o.units){const r=tr.get(u.src);if(!r||r.t===u.src)continue;u.ts[0].textContent=r.t;u.ts[0].setAttributeNS(XMLNS,'xml:space','preserve');for(let i=1;i<u.ts.length;i++)u.ts[i].textContent='';
+    if(setF)setFont(u.ts[0],kind,font);
+    // PPT:訳文が長くなった文字枠は、文字サイズを縮小して枠からはみ出さないようにする
+    if(kind==='pptx'){let tb=u.ts[0];while(tb&&!(tb.localName==='txBody'||tb.localName==='txSp'))tb=tb.parentNode;if(tb){const k=Math.sqrt(vw(u.src)/Math.max(1,vw(r.t)));if(k<0.97)scale.set(tb,Math.min(scale.get(tb)||1,k))}}}
+  for(const [tb,k] of scale){const bp=firstChild(tb,NS.a,'bodyPr');if(!bp)continue;const doc=bp.ownerDocument;
+    for(const n of ['noAutofit','normAutofit','spAutoFit']){const o=firstChild(bp,NS.a,n);if(o)bp.removeChild(o)}
+    const na=doc.createElementNS(NS.a,'a:normAutofit');na.setAttribute('fontScale',String(Math.round(Math.max(0.5,k*1.02)*100000)));
+    if(k<0.85)na.setAttribute('lnSpcReduction','10000');insertInOrder(bp,na,['prstTxWarp','noAutofit','normAutofit','spAutoFit','scene3d','sp3d','flatTx','extLst'])}
   const ser=new XMLSerializer();for(const {p,doc} of o.docs){let x=ser.serializeToString(doc);if(!x.startsWith('<?xml'))x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n'+x;o.zip.file(p,x)}
+  // Excel:セルの書式の字型もまとめて変更
+  if(setF&&kind==='xlsx'&&o.zip.file('xl/styles.xml')){let st=await o.zip.file('xl/styles.xml').async('string');st=st.replace(/(<font\b[^>]*>[\s\S]*?<name\s+val=")[^"]*(")/g,'$1'+font+'$2');o.zip.file('xl/styles.xml',st)}
   return o.zip.generateAsync({type:'blob',mimeType:MIME[kind],compression:'DEFLATE'})}
 
+// 見た目の幅(全角=1、半角=0.55 文字分)
+const vw=t=>{let w=0;for(const ch of t)w+=/[\u1100-\uffff]/.test(ch)&&!/[\uff61-\uff9f]/.test(ch)?1:ch===' '?0.3:0.55;return w};
 // ---------- PDF 解析 ----------
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS+'build/pdf.worker.min.js';
 const joinCJK=(a,b)=>(!a?b:!b?a:(CJK.test(a.slice(-1))||KANA.test(a.slice(-1))||CJK.test(b[0])||KANA.test(b[0])||/[-‐]$/.test(a))?a+b:a+' '+b);
@@ -294,8 +317,11 @@ async function buildPptx(pages,get,font){const pres=new PptxGenJS();const W=page
   for(const pg of pages){const s=pres.addSlide();const sx=W/(pg.W/72),sy=H/(pg.H/72);const k=(v,f)=>v/72*f;
     if(pg.bg)s.addImage({data:pg.bg,x:0,y:0,w:W,h:H});
     for(const b of pg.blocks){const parts=b.type==='p'?[{x:b.x,x2:b.x2,s:b.s,n:b.lines.length}]:b.ch.map(c=>({x:c.x,x2:c.x2,s:c.s,n:1}));
-      for(const c of parts){const t=get(c.s);const wpt=Math.max(c.x2-c.x,b.fs*2)*1.08+4;
-        s.addText(t,{x:k(c.x,sx),y:k(b.y-b.fs*1.05,sy),w:Math.min(k(wpt,sx),W-k(c.x,sx)),h:k(b.fs*1.3*c.n+2,sy),fontSize:Math.max(6,Math.round(b.fs*10)/10),fontFace:font,color:b.color||'000000',margin:0,valign:'top',fit:'shrink',wrap:true})}}}
+      for(const c of parts){const t=get(c.s);const wb=Math.max(c.x2-c.x,b.fs*2);
+        // 訳文が元の枠(幅×行数)に収まるまで文字を小さくする(最小 55%)
+        let fs=b.fs;while(fs>b.fs*0.55&&Math.ceil(vw(t)*fs/(wb*1.04))>c.n)fs*=0.95;
+        const one=c.n===1;const wpt=one?Math.max(wb,vw(t)*fs)*1.06+2:wb*1.06+2;
+        s.addText(t,{x:k(c.x,sx),y:k(b.y-b.fs*1.05,sy),w:Math.min(k(wpt,sx),W-k(c.x,sx)),h:k(Math.max(fs*1.25*c.n,b.fs*1.2)+2,sy),fontSize:Math.max(6,Math.round(fs*10)/10),fontFace:font,color:b.color||'000000',margin:0,valign:'top',wrap:!one,lineSpacingMultiple:1.0})}}}
   return pres.write({outputType:'blob'})}
 // ---------- PDF → Excel ----------
 function xlsxLines(pg){return pg.lines.map(L=>({y:L.y,ch:chunks(L,0.3)})).filter(L=>L.ch.length)}
@@ -325,7 +351,7 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
     log('　翻成 '+LANG[tgt].name+' …');
     const tr=await translateAll(o.units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.1+0.8*p)));
     const units=o.units.map(u=>({src:u.src,label:u.label}));
-    addOut(await officeBuild(o,kind,tr,LANG[tgt].font),base+'_'+tgt+'.'+kind);
+    addOut(await officeBuild(o,kind,tr,LANG[tgt].font,tgt==='ja'),base+'_'+tgt+'.'+kind);
     if(opt.bi)addOut(await buildBilingual(units,tr,f.name,LANG[tgt].font),base+'_對照.docx');return}
   log('讀取 '+f.name+' …');const {pdf,info}=await pdfOpen(f);const N=pdf.numPages;if(N>150)throw new Error('頁數太多（'+N+' 頁），請先拆成 150 頁以下');
   const pages=[];for(let i=1;i<=N;i++){pages.push(await pdfPage(pdf,i));prog(opt.p0+opt.ps*0.1*i/N)}
