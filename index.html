@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>文件翻譯工具</title>
 <meta name="theme-color" content="#1f6feb">
 <link rel="manifest" href="manifest.json">
@@ -19,6 +19,11 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft JhengHei","Yu Gothic UI",sans-serif}
 main{max-width:760px;margin:0 auto;padding:20px 16px 60px}
+/* iPhone 瀏海・左右空白對策 */
+body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);overscroll-behavior-x:none;overflow-wrap:break-word}
+html,body{overflow-x:hidden}@supports(overflow:clip){html,body{overflow-x:clip}}
+img,video,canvas,iframe,table,pre{max-width:100%}
+#files li span:first-child{min-width:0;overflow-wrap:anywhere}
 h1{font-size:22px;margin:4px 0 2px}
 .sub{color:var(--mut);margin:0 0 16px;font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
@@ -115,7 +120,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28h';
+const VERSION='2026-11-28i';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
