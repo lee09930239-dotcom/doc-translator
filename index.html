@@ -79,6 +79,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <div class="card hidden" id="outCard"><b>完成，點一下下載</b><div id="out"></div></div>
 
 <p class="note">翻譯用 Gemini（套用配管名詞對照表），Gemini 無法使用時自動改用 Google 翻譯，並在對照檔標成黃色。圖片裡的文字不翻譯。PDF 轉檔不使用 AI，複雜的版面可能會有些跑位。</p>
+<p class="note" id="ver" style="text-align:right"></p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
@@ -88,7 +89,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28d';
+const VERSION='2026-11-28e';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -411,7 +412,7 @@ function applyUI(){document.documentElement.lang=UIL==='ja'?'ja':'zh-Hant';docum
 document.querySelectorAll('#uiLang button').forEach(b=>b.onclick=()=>{UIL=b.dataset.l;try{LS.setItem('dt_ui',UIL)}catch(e){}applyUI()});
 new MutationObserver(ms=>{for(const m of ms)m.addedNodes.forEach(n=>{if(!(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('#files,#out')))locNode(n)})}).observe($('#log'),{childList:true,subtree:true});
 applyUI();
-log('版本 '+VERSION);
+$('#ver').textContent='版本 '+VERSION;applyUI();
 </script>
 </body>
 </html>
