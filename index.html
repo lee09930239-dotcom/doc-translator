@@ -34,11 +34,15 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 #out a{display:block;padding:8px 0;color:var(--acc);font-weight:600;word-break:break-all}
 .note{font-size:12.5px;color:var(--mut)}
 .hidden{display:none!important}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{background:transparent;color:var(--fg);border-radius:0;padding:6px 12px;font-size:14px}
+.seg button.on{background:var(--acc);color:#fff}
 </style>
 </head>
 <body>
 <main>
-<h1>文件翻譯工具 <span style="font-size:14px;color:var(--mut)">ドキュメント翻訳</span></h1>
+<div class="top"><h1>文件翻譯工具</h1><div class="seg" id="uiLang"><button data-l="zh">中文</button><button data-l="ja">日本語</button></div></div>
 <p class="sub">Word・Excel・PowerPoint・PDF ／ 中文 ⇄ 日本語 ⇄ English ／ 檔案只在這台電腦的瀏覽器裡處理，不會上傳保存</p>
 
 <div id="drop" tabindex="0"><b>把檔案拖到這裡，或點一下選檔案</b><small>.docx .xlsx .pptx .pdf（可一次多個）／ファイルをドロップ</small></div>
@@ -47,10 +51,15 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 
 <div class="card">
   <div class="row">
-    <label>翻成 <select id="tgt">
-      <option value="auto">自動（中→日、日→中）</option>
+    <label>原文語言 <select id="src">
+      <option value="auto">自動判斷</option>
+      <option value="zh">中文</option>
       <option value="ja">日本語</option>
-      <option value="zh">繁體中文</option>
+      <option value="en">English</option>
+    </select></label>
+    <label>→ 翻成 <select id="tgt">
+      <option value="ja">日本語</option>
+      <option value="zh">中文（繁體）</option>
       <option value="en">English</option>
       <option value="none">不翻譯，只轉檔</option>
     </select></label>
@@ -79,7 +88,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28b';
+const VERSION='2026-11-28c';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -91,7 +100,7 @@ let files=[];
 
 // ---------- UI ----------
 const LS=(()=>{try{return localStorage}catch(e){return null}})();
-try{for(const k of ['tgt','pdfFmt']){const v=LS&&LS.getItem('dt_'+k);if(v)$('#'+k).value=v;$('#'+k).onchange=()=>{try{LS.setItem('dt_'+k,$('#'+k).value)}catch(e){}}}}catch(e){}
+try{for(const k of ['src','tgt','pdfFmt']){const v=LS&&LS.getItem('dt_'+k);if(v)$('#'+k).value=v;$('#'+k).onchange=()=>{try{LS.setItem('dt_'+k,$('#'+k).value)}catch(e){}}}}catch(e){}
 const drop=$('#drop');
 drop.onclick=()=>$('#pick').click();
 drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')$('#pick').click()};
@@ -105,7 +114,7 @@ function renderFiles(){$('#files').innerHTML='';files.forEach((f,i)=>{const li=d
 function log(t,c){const s=document.createElement('span');if(c)s.className=c;s.textContent=t+'\n';$('#log').appendChild(s);$('#log').scrollTop=1e9}
 function prog(p){$('#bar').style.width=Math.round(p*100)+'%'}
 const usedNames=new Set();
-function addOut(blob,name){if(usedNames.has(name)){const m=name.match(/^(.*?)(\.[^.]+)$/);let i=2;while(usedNames.has(m[1]+'('+i+')'+m[2]))i++;name=m[1]+'('+i+')'+m[2]}usedNames.add(name);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.textContent='⬇ '+name;$('#out').appendChild(a);$('#outCard').classList.remove('hidden')}
+function addOut(blob,name){name=U(name);if(usedNames.has(name)){const m=name.match(/^(.*?)(\.[^.]+)$/);let i=2;while(usedNames.has(m[1]+'('+i+')'+m[2]))i++;name=m[1]+'('+i+')'+m[2]}usedNames.add(name);const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.textContent='⬇ '+name;$('#out').appendChild(a);$('#outCard').classList.remove('hidden')}
 
 // ---------- 名詞對照表 ----------
 let GLOSS=null;
@@ -115,8 +124,10 @@ async function loadGloss(){if(GLOSS)return GLOSS;GLOSS=[];try{const t=await (awa
 function glossFor(text){return GLOSS.filter(([L,R])=>L.concat(R).some(w=>w.length>1?text.includes(w):false)).map(([L,R])=>L.join('/')+' = '+R.join('/'))}
 
 // ---------- 翻譯 ----------
+let SRC='auto';
 function needs(s,tgt){s=s.trim();if(!s)return false;
   if(!CJK.test(s)&&!KANA.test(s)&&!/[a-z]{3,}/i.test(s.replace(/\b[A-Z0-9]+[-_/.]?[A-Z0-9]*\b/g,'')))return false; // 數字、型號
+  if(SRC!=='auto')return true;
   if(tgt==='ja')return !KANA.test(s)&&(CJK.test(s)||/[a-z]{3,}/i.test(s));
   if(tgt==='zh')return KANA.test(s)||(!CJK.test(s)&&/[a-z]{3,}/i.test(s));
   if(tgt==='en')return CJK.test(s)||KANA.test(s);return false}
@@ -146,7 +157,7 @@ const usage={inp:0,out:0};
 function chunk(arr,maxN,maxC){const out=[];let cur=[],n=0;for(const s of arr){if(cur.length&&(cur.length>=maxN||n+s.length>maxC)){out.push(cur);cur=[];n=0}cur.push(s);n+=s.length}if(cur.length)out.push(cur);return out}
 async function gemBatch(items,tgt){
   const g=glossFor(items.join('\n'));
-  const prompt='你是台灣半導體設備公司日本分公司的專業翻譯。把 JSON 陣列裡每一項翻成'+LANG[tgt].name+'。\n'+
+  const prompt='你是台灣半導體設備公司日本分公司的專業翻譯。把 JSON 陣列裡每一項'+(SRC!=='auto'?'從'+{zh:'中文',ja:'日文',en:'英文'}[SRC]:'')+'翻成'+LANG[tgt].name+'。\n'+
    '規則：1) 輸出同樣長度的 JSON 字串陣列，順序一一對應，不要合併或拆開項目。2) 數字、單位、型號、代碼、人名、公司名保持原樣。3) 文件語氣：正式、通順、正確，日文用商務文書體。4) 項目是同一份文件的連續內容，可參考前後文。5) 已經是目標語言的項目原樣回傳。'+
    (g.length?'\n名詞對照表（優先使用）：\n'+g.join('\n'):'')+'\n\n'+JSON.stringify(items);
   const t=await gemini(prompt);let a;try{a=JSON.parse(t)}catch(e){a=null}
@@ -297,21 +308,21 @@ function buildXlsx(pages,get){const wb=XLSX.utils.book_new();
 // ---------- 對照檔 ----------
 async function buildBilingual(units,tr,title,font){const D=docx;const rows=[];let lab=null;const B={style:D.BorderStyle.SINGLE,size:4,color:'BBBBBB'};const borders={top:B,bottom:B,left:B,right:B};
   const cell=(t,o={})=>new D.TableCell({borders,width:{size:50,type:D.WidthType.PERCENTAGE},shading:o.fill?{type:D.ShadingType.CLEAR,fill:o.fill,color:'auto'}:undefined,columnSpan:o.span,children:[new D.Paragraph({children:[new D.TextRun({text:t,bold:!!o.bold,size:20,font:{ascii:font,eastAsia:font,hAnsi:font}})]})]});
-  rows.push(new D.TableRow({tableHeader:true,children:[cell('原文',{bold:true,fill:'DDE6F5'}),cell('譯文',{bold:true,fill:'DDE6F5'})]}));
+  rows.push(new D.TableRow({tableHeader:true,children:[cell(U('原文'),{bold:true,fill:'DDE6F5'}),cell(U('譯文'),{bold:true,fill:'DDE6F5'})]}));
   const seen=new Set();let gt=0;
   for(const u of units){if(u.label!==lab){lab=u.label;rows.push(new D.TableRow({children:[cell(lab,{bold:true,span:2,fill:'F2F2F2'})]}))}
     const r=tr.get(u.src)||{t:u.src,via:'skip'};if(r.via==='skip')continue;const key=lab+'\u0000'+u.src;if(seen.has(key))continue;seen.add(key);
     const fill=r.via==='gt'?'FFF3B0':r.via==='none'?'FFD6D6':undefined;if(r.via!=='gem')gt++;
     rows.push(new D.TableRow({children:[cell(u.src),cell(r.t,{fill})]}))}
-  const head=[new D.Paragraph({children:[new D.TextRun({text:title+'　原文對照',bold:true,size:28,font:{ascii:font,eastAsia:font,hAnsi:font}})]}),
-    new D.Paragraph({children:[new D.TextRun({text:gt?'黃色＝Gemini 無法使用時改用 Google 翻譯，請特別檢查。紅色＝沒有翻到，保留原文。':'全部由 Gemini 翻譯（已套用名詞對照表）。',size:18,color:'666666'})]})];
+  const head=[new D.Paragraph({children:[new D.TextRun({text:title+'　'+U('原文對照'),bold:true,size:28,font:{ascii:font,eastAsia:font,hAnsi:font}})]}),
+    new D.Paragraph({children:[new D.TextRun({text:U(gt?'黃色＝Gemini 無法使用時改用 Google 翻譯，請特別檢查。紅色＝沒有翻到，保留原文。':'全部由 Gemini 翻譯（已套用名詞對照表）。'),size:18,color:'666666'})]})];
   return D.Packer.toBlob(new D.Document({sections:[{properties:{page:{margin:{top:720,bottom:720,left:720,right:720}}},children:[...head,new D.Table({width:{size:100,type:D.WidthType.PERCENTAGE},rows})]}]}))}
 
 // ---------- 全体の流れ ----------
 async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/\.[^.]+$/,'');let tgt=opt.tgt;
   if(kind!=='pdf'){log('讀取 '+f.name+' …');const o=await officeOpen(f,kind);log('　找到 '+o.units.length+' 段文字');
     if(tgt==='none')return log('　Word/Excel/PPT 不需要轉檔，略過','warn');
-    if(tgt==='auto')tgt=guessTgt(o.units.map(u=>u.src));log('　翻成 '+LANG[tgt].name+' …');
+    log('　翻成 '+LANG[tgt].name+' …');
     const tr=await translateAll(o.units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.1+0.8*p)));
     const units=o.units.map(u=>({src:u.src,label:u.label}));
     addOut(await officeBuild(o,kind,tr,LANG[tgt].font),base+'_'+tgt+'.'+kind);
@@ -333,19 +344,47 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
     bare.width=bare.height=0;if(full)full.width=full.height=0;
     prog(opt.p0+opt.ps*(0.1+0.15*(pages.indexOf(pg)+1)/N))}
   // 翻訳する単位
-  const units=[];pages.forEach((pg,i)=>{const lab='第 '+(i+1)+' 頁';if(fmt==='xlsx'){for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else for(const b of pg.blocks){if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}});
+  const units=[];pages.forEach((pg,i)=>{const lab=UIL==='ja'?'p.'+(i+1):'第 '+(i+1)+' 頁';if(fmt==='xlsx'){for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else for(const b of pg.blocks){if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}});
   let tr=new Map(),font=LANG.ja.font,suffix='';
-  if(tgt!=='none'&&units.length){if(tgt==='auto')tgt=guessTgt(units.map(u=>u.src));font=LANG[tgt].font;suffix='_'+tgt;log('　翻成 '+LANG[tgt].name+' …');tr=await translateAll(units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.25+0.65*p)))}
+  if(tgt!=='none'&&units.length){font=LANG[tgt].font;suffix='_'+tgt;log('　翻成 '+LANG[tgt].name+' …');tr=await translateAll(units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.25+0.65*p)))}
   else{const s=units.map(u=>u.src).join('');font=KANA.test(s)?LANG.ja.font:CJK.test(s)?LANG.zh.font:LANG.en.font}
   const get=s=>{const r=tr.get(s);return r?r.t:s};
   const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):buildXlsx(pages,get);
   addOut(blob,base+suffix+'.'+fmt);
   if(opt.bi&&tgt!=='none'&&units.length)addOut(await buildBilingual(units,tr,f.name,font),base+'_對照.docx')}
 
-$('#go').onclick=async()=>{const opt={tgt:$('#tgt').value,pdfFmt:$('#pdfFmt').value,bi:$('#bi').checked};$('#go').disabled=true;$('#log').innerHTML='';prog(0);usage.inp=usage.out=0;
+$('#go').onclick=async()=>{SRC=$('#src').value;if(SRC===$('#tgt').value)return log('原文語言和目標語言相同','err');const opt={tgt:$('#tgt').value,pdfFmt:$('#pdfFmt').value,bi:$('#bi').checked};$('#go').disabled=true;$('#log').innerHTML='';prog(0);usage.inp=usage.out=0;
   const list=files.slice();for(let i=0;i<list.length;i++){opt.p0=i/list.length;opt.ps=1/list.length;
     try{await processFile(list[i],opt);log('✓ '+list[i].name,'ok')}catch(e){console.error(e);log('✕ '+list[i].name+'：'+(e.message||e),'err')}}
   prog(1);if(usage.inp)log('Gemini 用量：輸入 '+usage.inp.toLocaleString()+' / 輸出 '+usage.out.toLocaleString()+' tokens');$('#go').disabled=false};
+// ---------- 介面語言(中文／日本語) ----------
+const JA=[
+['檔案只在這台電腦的瀏覽器裡處理，不會上傳保存','ファイルはこのPCのブラウザ内だけで処理され、アップロード・保存されません'],
+['把檔案拖到這裡，或點一下選檔案','ここにファイルをドロップ、またはクリックして選択'],['（可一次多個）','（複数可）'],['／ファイルをドロップ',''],
+['翻譯用 Gemini（套用配管名詞對照表），Gemini 無法使用時自動改用 Google 翻譯，並在對照檔標成黃色。圖片裡的文字不翻譯。PDF 轉檔不使用 AI，複雜的版面可能會有些跑位。','翻訳は Gemini（配管用語対照表を適用）。Gemini が使えないときは自動で Google 翻訳に切り替え、対訳ファイルで黄色に表示します。画像内の文字は翻訳しません。PDF の変換は AI を使わないため、複雑なレイアウトは多少ずれることがあります。'],
+['文件翻譯工具','ドキュメント翻訳ツール'],['原文語言和目標語言相同','翻訳元と翻訳先が同じです'],['原文語言','翻訳元'],['翻成','翻訳先'],['自動判斷原本格式','元の形式を自動判定'],['自動判斷','自動判定'],
+['中文（繁體）','中国語（繁体字）'],['不翻譯，只轉檔','翻訳しない（変換のみ）'],['PDF 轉成','PDF の変換先'],['另外產生原文對照檔','対訳ファイルも作成'],['完成，點一下下載','完了：クリックしてダウンロード'],
+['不支援的格式（舊版 .doc .xls .ppt 請先另存成新格式）：','未対応の形式です（旧形式 .doc .xls .ppt は新しい形式で保存し直してください）：'],
+['讀取 ','読み込み '],['　找到 ','　テキスト '],[' 段文字',' 件'],['Word/Excel/PPT 不需要轉檔，略過','Word/Excel/PPT は変換不要のためスキップ'],
+[' 頁，轉成 ',' ページ → '],['檔案紀錄：','ファイル情報：'],['手動選擇','手動選択'],['一般文件','一般文書'],['表格多','表が多い'],['橫式、圖多','横向き・図が多い'],
+['這份 PDF 沒有文字資料（可能是掃描檔），只能保留圖片，無法翻譯','この PDF には文字データがありません（スキャン画像の可能性）。画像のみ残し、翻訳はできません'],
+['頁有整頁背景圖，Word 版不放背景（要保留請選 PowerPoint）','ページ目に全面の背景画像があります。Word では背景を省略します（残す場合は PowerPoint を選択）'],
+[' 沒有回應，換下一個模型',' が応答しないため次のモデルに切り替えます'],[' → 改用 Google 翻譯',' → Google 翻訳に切り替え'],['，這部分保留原文','。この部分は原文のままです'],
+['Gemini 無法使用：','Gemini が使えません：'],['Google 翻譯無法使用','Google 翻訳が使えません'],['翻譯中繼還沒設定','翻訳サーバーが未設定です'],['頁數太多（','ページ数が多すぎます（'],[' 頁），請先拆成 150 頁以下',' ページ）。150 ページ以下に分割してください'],
+['Gemini 用量：輸入 ','Gemini 使用量：入力 '],[' / 輸出 ',' / 出力 '],['版本 ','バージョン '],
+['原文對照','対訳'],['_對照','_対訳'],['譯文','訳文'],['黃色＝Gemini 無法使用時改用 Google 翻譯，請特別檢查。紅色＝沒有翻到，保留原文。','黄色＝Gemini が使えず Google 翻訳を使用（要確認）。赤＝翻訳できず原文のまま。'],
+['全部由 Gemini 翻譯（已套用名詞對照表）。','すべて Gemini で翻訳（用語対照表を適用）。'],['中文','中国語']
+].sort((a,b)=>b[0].length-a[0].length);
+let UIL='zh';try{UIL=(LS&&LS.getItem('dt_ui'))||(/^ja/i.test(navigator.language)?'ja':'zh')}catch(e){}
+function U(t){if(UIL!=='ja'||!t)return t;for(const [a,b] of JA)if(t.includes(a))t=t.split(a).join(b);return t}
+const ORIG=new WeakMap();
+function locNode(n){if(n.nodeType===3){if(!n.nodeValue.trim())return;if(!ORIG.has(n))ORIG.set(n,n.nodeValue);const v=U(ORIG.get(n));if(n.nodeValue!==v)n.nodeValue=v}
+  else if(n.nodeType===1&&n.id!=='uiLang'&&n.id!=='files'&&n.id!=='out')n.childNodes.forEach(locNode)}
+function applyUI(){document.documentElement.lang=UIL==='ja'?'ja':'zh-Hant';document.title=UIL==='ja'?'ドキュメント翻訳ツール':'文件翻譯工具';locNode(document.querySelector('main'));
+  document.querySelectorAll('#uiLang button').forEach(b=>b.classList.toggle('on',b.dataset.l===UIL))}
+document.querySelectorAll('#uiLang button').forEach(b=>b.onclick=()=>{UIL=b.dataset.l;try{LS.setItem('dt_ui',UIL)}catch(e){}applyUI()});
+new MutationObserver(ms=>{for(const m of ms)m.addedNodes.forEach(n=>{if(!(n.parentNode&&n.parentNode.closest&&n.parentNode.closest('#files,#out')))locNode(n)})}).observe($('#log'),{childList:true,subtree:true});
+applyUI();
 log('版本 '+VERSION);
 </script>
 </body>
