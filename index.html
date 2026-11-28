@@ -79,10 +79,10 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28a';
+const VERSION='2026-11-28b';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
-const PROXY=''; // ← 新的 GAS 中繼網址(/exec)
+const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
 const CODE=''; // 中繼設了 PASS 時才需要
 const $=s=>document.querySelector(s);
 const LANG={ja:{name:'日本語（ビジネス文書）',gt:'ja',font:'Yu Gothic'},zh:{name:'繁體中文（台灣用語）',gt:'zh-TW',font:'Microsoft JhengHei'},en:{name:'English',gt:'en',font:'Calibri'}};
@@ -124,19 +124,22 @@ function guessTgt(texts){let k=0,c=0;for(const t of texts){if(KANA.test(t))k++;e
 async function post(op,body,model,ms=90000){if(!PROXY)throw new Error('翻譯中繼還沒設定');const ac=new AbortController();const tm=setTimeout(()=>ac.abort(),ms);
   try{const r=await fetch(PROXY,{method:'POST',signal:ac.signal,headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({c:CODE,op,model,body})});const o=await r.json();return {st:+o.status||500,d:o.data||{}}}
   finally{clearTimeout(tm)}}
-let MODELS=['gemini-3.8-flash','gemini-flash-latest','gemini-3.8-flash-lite','gemini-flash-lite-latest'],listed=false,think=true;const dead=new Set();
+let MODELS=['gemini-3.8-flash','gemini-flash-latest','gemini-3.8-flash-lite','gemini-flash-lite-latest'],listed=false,think='minimal';const dead=new Set();
 async function discover(){if(listed)return;listed=true;try{const r=await post('models',null,null,20000);if(r.st!==200)return;
   const ok=(r.d.models||[]).filter(x=>(x.supportedGenerationMethods||[]).includes('generateContent')).map(x=>String(x.name).replace(/^models\//,'')).filter(n=>/^gemini-[\d.]+-flash(-lite)?$/.test(n));
-  const v=n=>parseFloat(n.split('-')[1])||0;ok.sort((a,b)=>(/lite/.test(a)-/lite/.test(b))||(v(b)-v(a)));if(ok.length)MODELS=[...new Set([...ok.slice(0,4),...MODELS])]}catch(e){}}
+  const v=n=>parseFloat(n.split('-')[1])||0;ok.sort((a,b)=>(/lite/.test(a)-/lite/.test(b))||(v(b)-v(a)));if(ok.length)MODELS=[...new Set([...ok.slice(0,6),...MODELS])]}catch(e){}
+  // 前回うまくいったモデルを先頭に(最新モデルが混雑で応答しないことがある)
+  try{const g=LS&&LS.getItem('dt_model');if(g)MODELS=[g,...MODELS.filter(m=>m!==g)]}catch(e){}}
 async function gemini(prompt){await discover();let last='';
   for(const md of MODELS){if(dead.has(md))continue;let r;
-    const cfg={responseMimeType:'application/json',responseSchema:{type:'ARRAY',items:{type:'STRING'}},temperature:0.1};if(think)cfg.thinkingConfig={thinkingLevel:'minimal'};
-    try{r=await post('gen',{contents:[{parts:[{text:prompt}]}],generationConfig:cfg},md)}catch(e){last='沒有回應';continue}
-    if(r.st===400&&think&&/think/i.test(JSON.stringify(r.d))){think=false;return gemini(prompt)}
+    const cfg={responseMimeType:'application/json',responseSchema:{type:'ARRAY',items:{type:'STRING'}},temperature:0.1};if(think)cfg.thinkingConfig={thinkingLevel:think};
+    try{r=await post('gen',{contents:[{parts:[{text:prompt}]}],generationConfig:cfg},md,60000)}catch(e){last=md+' 沒有回應';dead.add(md);log('　'+md+' 沒有回應，換下一個模型','warn');continue}
+    if(r.st===400&&think&&/think/i.test(JSON.stringify(r.d))){think=think==='minimal'?'low':'';return gemini(prompt)}
     if(r.st===404){dead.add(md);continue}
     if([429,500,503].includes(r.st)){last=r.st+' '+((r.d.error&&r.d.error.message)||'');continue}
     if(r.st!==200)throw new Error((r.d.error&&r.d.error.message)||('HTTP '+r.st));
     const u=r.d.usageMetadata||{};usage.inp+=u.promptTokenCount||0;usage.out+=(u.candidatesTokenCount||0)+(u.thoughtsTokenCount||0);
+    try{LS&&LS.setItem('dt_model',md)}catch(e){}
     return ((r.d.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||'').join('')}
   throw new Error('Gemini 無法使用：'+last)}
 const usage={inp:0,out:0};
