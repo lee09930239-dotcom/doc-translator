@@ -121,7 +121,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-12-03a';
+const VERSION='2026-12-03b';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -438,7 +438,7 @@ function buildGrid(pg,ev,sc){const bV=[],bH=[],gV=[],gH=[],fills=[];const P=v=>v
   const y0=Math.min(...ysRaw),y1=Math.max(...ysRaw),x0=Math.min(...xsRaw),x1=Math.max(...xsRaw);
   // 表の外の文字:1 行ごとに行を追加、左右にはみ出す分は列を追加
   for(const L of lines){const fs=Math.max(...L.ch.map(c=>c.fs));const top=L.y-fs*1.05,bot=L.y+fs*0.35;if(bot<=y0+1||top>=y1-1){ysRaw.push(top,bot)}
-    for(const c of L.ch){if(c.x<x0-2)xsRaw.push(c.x-2);if(c.x2>x1+2&&(L.y<y0||L.y>y1))xsRaw.push(Math.min(pg.W-4,c.x2+2))}}
+    for(const c of L.ch){if(c.x<x0-2)xsRaw.push(c.x-2);if(c.x>x1-1)xsRaw.push(Math.max(x1+1,c.x-2));if(c.x2>x1+2&&(L.y<y0||L.y>y1||c.x>x1-1))xsRaw.push(Math.min(pg.W-4,c.x2+2))}}
   const xs=clusterVals(xsRaw,2.5),ys=clusterVals(ysRaw,2.5);if(xs.length<2||ys.length<2)return null;
   const find=(arr,v)=>{let i=0;for(let k=0;k<arr.length-1;k++)if(arr[k]<=v)i=k;return i};
   const cells=new Map();const key=(r,c)=>r+','+c;
@@ -447,37 +447,48 @@ function buildGrid(pg,ev,sc){const bV=[],bH=[],gV=[],gH=[],fills=[];const P=v=>v
   const cover=(segs,pos,a,b,isV)=>segs.some(g=>Math.abs((isV?g.x:g.y)-pos)<2&&Math.min(g.b,b)-Math.max(g.a,a)>=(b-a)*0.6);
   const hasV=(c,r)=>cover(bV,xs[c],ys[r],ys[r+1],true),hasH=(r,c)=>cover(bH,ys[r],xs[c],xs[c+1],false);
   const R=ys.length-1,C=xs.length-1,used=new Set(),merges=[];
-  for(const o of [...cells.values()].sort((a,b)=>a.r-b.r||a.c-b.c)){let c0=o.c,c1=o.c;
-    while(c1+1<C&&!hasV(c1+1,o.r)&&!cells.has(key(o.r,c1+1))&&!used.has(key(o.r,c1+1)))c1++;
-    while(c0-1>=0&&!hasV(c0,o.r)&&!cells.has(key(o.r,c0-1))&&!used.has(key(o.r,c0-1))&&Math.abs((o.x+o.x2)/2-(xs[c0-1]+xs[c1+1])/2)<Math.abs((o.x+o.x2)/2-(xs[c0]+xs[c1+1])/2))c0--;
-    let r1=o.r;const boxed=hasV(c0,o.r)&&hasV(c1+1,o.r);
+  for(const o of [...cells.values()].sort((a,b)=>a.r-b.r||a.c-b.c)){let c0=o.c,c1=o.c;const inT=o.x>=x0-2&&o.x2<=x1+2;
+    while(c1+1<C&&!(inT&&xs[c1+1]>=x1-1)&&!hasV(c1+1,o.r)&&!cells.has(key(o.r,c1+1))&&!used.has(key(o.r,c1+1)))c1++;
+    while(c0-1>=0&&!(inT&&xs[c0]<=x0+1)&&!hasV(c0,o.r)&&!cells.has(key(o.r,c0-1))&&!used.has(key(o.r,c0-1))&&Math.abs((o.x+o.x2)/2-(xs[c0-1]+xs[c1+1])/2)<Math.abs((o.x+o.x2)/2-(xs[c0]+xs[c1+1])/2))c0--;
+    let r1=o.r;const boxed=hasV(c0,o.r)&&hasV(c1+1,o.r);if(!boxed&&!hasV(o.c,o.r)&&!hasV(o.c+1,o.r)&&o.x-xs[o.c]<4){c0=c1=o.c;o.free=true}
     while(boxed&&r1+1<R&&!hasH(r1+1,c0)&&[...Array(c1-c0+1).keys()].every(q=>!cells.has(key(r1+1,c0+q))&&!used.has(key(r1+1,c0+q)))&&hasV(c0,r1+1)&&hasV(c1+1,r1+1))r1++;
     for(let r=o.r;r<=r1;r++)for(let c=c0;c<=c1;c++)used.add(key(r,c));
     o.c0=c0;o.c1=c1;o.r1=r1;if(c1>c0||r1>o.r)merges.push({s:{r:o.r,c:c0},e:{r:r1,c:c1}});
     const L=xs[c0],Rr=xs[c1+1],mid=(o.x+o.x2)/2;o.h=Math.abs(mid-(L+Rr)/2)<(Rr-L)*0.08&&c1>c0||Math.abs(mid-(L+Rr)/2)<3?'center':Rr-o.x2<Math.max(4,o.x-L)*0.5?'right':'left'}
   return {xs,ys,cells:[...cells.values()],merges,bV,bH,fills,hasV,hasH}}
-function buildXlsxGrid(wb,pg,i,get,font){const g=pg.grid,R=g.ys.length-1,C=g.xs.length-1;const ws={};
+const txtW=(s,sz)=>{let w=0;for(const ch of s)w+=/[\u1100-\uffef]/.test(ch)?sz:sz*0.56;return w};
+function buildXlsxGrid(wb,pg,i,get,font){const g=pg.grid,R=g.ys.length-1,C=g.xs.length-1;const ws={};const rh=[...Array(R).keys()].map(r=>g.ys[r+1]-g.ys[r]);
   const thin={style:'thin',color:{rgb:'000000'}};
   const fillAt=(r,c)=>{const cx=(g.xs[c]+g.xs[c+1])/2,cy=(g.ys[r]+g.ys[r+1])/2;const f=g.fills.filter(f=>cx>=f.x&&cx<=f.x+f.w&&cy>=f.y&&cy<=f.y+f.h).pop();return f&&f.c};
   const byKey=new Map(g.cells.map(o=>[o.r+','+o.c0,o]));
   for(let r=0;r<R;r++)for(let c=0;c<C;c++){const o=byKey.get(r+','+c);const st={alignment:{vertical:'center',wrapText:true},font:{name:font,sz:10}};
     const b={};if(g.hasV(c,r))b.left=thin;if(g.hasV(c+1,r))b.right=thin;if(g.hasH(r,c))b.top=thin;if(g.hasH(r+1,c))b.bottom=thin;if(Object.keys(b).length)st.border=b;
     const f=fillAt(r,c);if(f)st.fill={patternType:'solid',fgColor:{rgb:f}};
-    let cell=null;if(o){const v=get(o.s);st.font.sz=Math.max(6,Math.min(36,Math.round(o.fs)));st.alignment.horizontal=o.h;
+    let cell=null;if(o){const v=get(o.s);st.font.sz=Math.max(6,Math.min(36,Math.round(o.fs)));st.alignment.horizontal=o.free?'left':o.h;
+      if(o.free)st.alignment.wrapText=false;else{const span=g.xs[o.c1+1]-g.xs[o.c0]-4;let lines=0;for(const part of v.split('\n'))lines+=Math.max(1,Math.ceil(txtW(part,st.font.sz)/Math.max(8,span)));const need=lines*st.font.sz*1.3+3;let have=0;for(let q=o.r;q<=o.r1;q++)have+=rh[q];if(need>have)rh[o.r1]+=need-have}
       const n=v.replace(/,/g,'');if(/^-?\d{1,15}(\.\d+)?$/.test(n)&&/\d/.test(v)){cell={t:'n',v:Number(n)};if(/,/.test(v))cell.z='#,##0'+(n.includes('.')?'.'+'0'.repeat(n.split('.')[1].length):'')}else cell={t:'s',v}}
     else if(st.border||st.fill)cell={t:'s',v:''};
     if(cell){cell.s=st;ws[XLSX.utils.encode_cell({r,c})]=cell}}
   ws['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(0,R-1),c:Math.max(0,C-1)}});ws['!merges']=g.merges;
   ws['!cols']=[...Array(C).keys()].map(c=>({wpx:Math.max(8,Math.round((g.xs[c+1]-g.xs[c])*96/72))}));
-  ws['!rows']=[...Array(R).keys()].map(r=>({hpt:Math.max(6,Math.round((g.ys[r+1]-g.ys[r])*10)/10)}));
+  ws['!rows']=rh.map(h=>({hpt:Math.max(6,Math.round(h*10)/10)}));
   ws['!margins']={left:0.3,right:0.3,top:0.4,bottom:0.4,header:0.2,footer:0.2};
-  XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1))}
-function buildXlsx(pages,get,font){const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1));(wb.__land||(wb.__land=[]))[wb.SheetNames.length-1]=pg.W>pg.H}
+async function buildXlsx(pages,get,font){const wb=XLSX.utils.book_new();
   pages.forEach((pg,i)=>{if(pg.grid)return buildXlsxGrid(wb,pg,i,get,font||'Meiryo');const XL=xlsxLines(pg);const xs=[];for(const L of XL)for(const c of L.ch)if(!isNum(c.s))xs.push(c.x);if(!xs.length)xs.push(0);xs.sort((a,b)=>a-b);const cols=[];for(const x of xs){if(!cols.length||x-cols[cols.length-1]>8)cols.push(x)}
     const aoa=XL.map(L=>{const r=[];for(const c of L.ch){let j=0;const ax=isNum(c.s)?c.x2-1:c.x+4;for(let q=0;q<cols.length;q++)if(cols[q]<=ax)j=q;while(r[j]!=null&&j<cols.length)j++;const v=get(c.s);r[j]=/^-?\d{1,15}(\.\d+)?$/.test(v)?Number(v):v}for(let q=0;q<r.length;q++)if(r[q]==null)r[q]='';return r});
     const ws=XLSX.utils.aoa_to_sheet(aoa.length?aoa:[['']]);ws['!cols']=cols.map((x,q)=>({wch:Math.max(6,Math.min(60,Math.round(((cols[q+1]||pg.W-20)-x)/6)))}));
-    XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1))});
-  const out=XLSX.write(wb,{bookType:'xlsx',type:'array'});return new Blob([out],{type:MIME.xlsx})}
+    XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1));(wb.__land||(wb.__land=[]))[wb.SheetNames.length-1]=pg.W>pg.H});
+  const out=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+  // 空白の枠セルは値なしに（左の文字がはみ出して表示できる）、印刷は横幅 1 ページに収める
+  try{const z=await JSZip.loadAsync(out);for(let k=0;k<wb.SheetNames.length;k++){const f='xl/worksheets/sheet'+(k+1)+'.xml';let x=await z.file(f).async('string');
+      x=x.replace(/<c r="([A-Z]+\d+)"( s="\d+")? t="str"><v><\/v><\/c>/g,'<c r="$1"$2/>');
+      x=x.replace(/<sheetPr[^>]*\/>|<sheetPr[^>]*>[\s\S]*?<\/sheetPr>/,'').replace(/(<worksheet[^>]*>)/,'$1<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
+      const ps='<pageSetup paperSize="9" orientation="'+((wb.__land||[])[k]?'landscape':'portrait')+'" fitToWidth="1" fitToHeight="0"/>';
+      x=/<pageMargins[^>]*\/>/.test(x)?x.replace(/(<pageMargins[^>]*\/>)/,'$1'+ps):x.replace('</sheetData>','</sheetData>'+ps);
+      z.file(f,x)}
+    return await z.generateAsync({type:'blob',mimeType:MIME.xlsx})}catch(e){console.error(e)}
+  return new Blob([out],{type:MIME.xlsx})}
 // ---------- 對照檔 ----------
 async function buildBilingual(units,tr,title,font){const D=docx;const rows=[];let lab=null;const B={style:D.BorderStyle.SINGLE,size:4,color:'BBBBBB'};const borders={top:B,bottom:B,left:B,right:B};
   const cell=(t,o={})=>new D.TableCell({borders,width:{size:50,type:D.WidthType.PERCENTAGE},shading:o.fill?{type:D.ShadingType.CLEAR,fill:o.fill,color:'auto'}:undefined,columnSpan:o.span,children:[new D.Paragraph({children:[new D.TextRun({text:t,bold:!!o.bold,size:20,font:{ascii:font,eastAsia:font,hAnsi:font}})]})]});
@@ -523,7 +534,7 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   if(tgt!=='none'&&units.length){font=LANG[tgt].font;suffix='_'+tgt;log('　翻成 '+LANG[tgt].name+' …');tr=await translateAll(units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.25+0.65*p)))}
   else{const s=units.map(u=>u.src).join('');font=KANA.test(s)?LANG.ja.font:CJK.test(s)?LANG.zh.font:LANG.en.font}
   const get=s=>{const r=tr.get(s);return r?r.t:s};
-  const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):buildXlsx(pages,get,font);
+  const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):await buildXlsx(pages,get,font);
   addOut(blob,base+suffix+'.'+fmt);
   if(opt.bi&&tgt!=='none'&&units.length)addOut(await buildBilingual(units,tr,f.name,font),base+'_對照.docx')}
 
