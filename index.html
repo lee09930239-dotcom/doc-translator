@@ -116,12 +116,12 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-11-28j';
+const VERSION='2026-12-03a';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -423,8 +423,57 @@ async function buildPptx(pages,get,font){const pres=new PptxGenJS();const W=page
   return pres.write({outputType:'blob'})}
 // ---------- PDF → Excel ----------
 function xlsxLines(pg){return pg.lines.map(L=>({y:L.y,ch:chunks(L,0.3)})).filter(L=>L.ch.length)}
-function buildXlsx(pages,get){const wb=XLSX.utils.book_new();
-  pages.forEach((pg,i)=>{const XL=xlsxLines(pg);const xs=[];for(const L of XL)for(const c of L.ch)if(!isNum(c.s))xs.push(c.x);if(!xs.length)xs.push(0);xs.sort((a,b)=>a-b);const cols=[];for(const x of xs){if(!cols.length||x-cols[cols.length-1]>8)cols.push(x)}
+// Excel 由来の PDF:罫線・塗りから格子(列・行の境界)を作り、文字をセルに入れる。結合セル・罫線・塗り・列幅・行高を再現
+function clusterVals(v,tol){v=v.slice().sort((a,b)=>a-b);const out=[];let g=[];for(const x of v){if(g.length&&x-g[g.length-1]>tol){out.push(g.reduce((a,b)=>a+b,0)/g.length);g=[]}g.push(x)}if(g.length)out.push(g.reduce((a,b)=>a+b,0)/g.length);return out}
+function buildGrid(pg,ev,sc){const bV=[],bH=[],gV=[],gH=[],fills=[];const P=v=>v/sc;
+  for(const e of ev){
+    if(e.k==='line'){const x1=P(e.x1),x2=P(e.x2),y1=P(e.y1),y2=P(e.y2);if(Math.abs(x2-x1)<1.5&&Math.abs(y2-y1)>2)bV.push({x:(x1+x2)/2,a:Math.min(y1,y2),b:Math.max(y1,y2)});else if(Math.abs(y2-y1)<1.5&&Math.abs(x2-x1)>2)bH.push({y:(y1+y2)/2,a:Math.min(x1,x2),b:Math.max(x1,x2)})}
+    else if(e.k==='box'||e.k==='rect'){const x=P(e.x),y=P(e.y),w=P(e.w),h=P(e.h);
+      if(e.k==='rect'&&w<2.5&&h>2){bV.push({x:x+w/2,a:y,b:y+h});continue}
+      if(e.k==='rect'&&h<2.5&&w>2){bH.push({y:y+h/2,a:x,b:x+w});continue}
+      const L=e.k==='box'?[bV,bH]:[gV,gH];L[0].push({x,a:y,b:y+h},{x:x+w,a:y,b:y+h});L[1].push({y,a:x,b:x+w},{y:y+h,a:x,b:x+w});
+      if(e.k==='rect'&&e.fill&&e.fill.c!=='FFFFFF'&&w>3&&h>3)fills.push({x,y,w,h,c:e.fill.c})}}
+  if(bV.length<3||bH.length<3)return null;
+  const lines=xlsxLines(pg);const xsRaw=[...bV,...gV].map(s=>s.x),ysRaw=[...bH,...gH].map(s=>s.y);
+  const y0=Math.min(...ysRaw),y1=Math.max(...ysRaw),x0=Math.min(...xsRaw),x1=Math.max(...xsRaw);
+  // 表の外の文字:1 行ごとに行を追加、左右にはみ出す分は列を追加
+  for(const L of lines){const fs=Math.max(...L.ch.map(c=>c.fs));const top=L.y-fs*1.05,bot=L.y+fs*0.35;if(bot<=y0+1||top>=y1-1){ysRaw.push(top,bot)}
+    for(const c of L.ch){if(c.x<x0-2)xsRaw.push(c.x-2);if(c.x2>x1+2&&(L.y<y0||L.y>y1))xsRaw.push(Math.min(pg.W-4,c.x2+2))}}
+  const xs=clusterVals(xsRaw,2.5),ys=clusterVals(ysRaw,2.5);if(xs.length<2||ys.length<2)return null;
+  const find=(arr,v)=>{let i=0;for(let k=0;k<arr.length-1;k++)if(arr[k]<=v)i=k;return i};
+  const cells=new Map();const key=(r,c)=>r+','+c;
+  for(const L of lines)for(const c of L.ch){const r=find(ys,L.y-c.fs*0.35),col=find(xs,c.x+1);const k=key(r,col);if(!cells.has(k))cells.set(k,{r,c:col,parts:[],fs:c.fs,x:c.x,x2:c.x2});const o=cells.get(k);o.parts.push({y:L.y,x:c.x,s:c.s});o.fs=Math.max(o.fs,c.fs);o.x=Math.min(o.x,c.x);o.x2=Math.max(o.x2,c.x2)}
+  for(const o of cells.values()){o.parts.sort((a,b)=>a.y-b.y||a.x-b.x);let s='',ly=null;for(const p of o.parts){s=ly==null?p.s:Math.abs(p.y-ly)<o.fs*0.5?s+' '+p.s:joinCJK(s,p.s);ly=p.y}o.s=s}
+  const cover=(segs,pos,a,b,isV)=>segs.some(g=>Math.abs((isV?g.x:g.y)-pos)<2&&Math.min(g.b,b)-Math.max(g.a,a)>=(b-a)*0.6);
+  const hasV=(c,r)=>cover(bV,xs[c],ys[r],ys[r+1],true),hasH=(r,c)=>cover(bH,ys[r],xs[c],xs[c+1],false);
+  const R=ys.length-1,C=xs.length-1,used=new Set(),merges=[];
+  for(const o of [...cells.values()].sort((a,b)=>a.r-b.r||a.c-b.c)){let c0=o.c,c1=o.c;
+    while(c1+1<C&&!hasV(c1+1,o.r)&&!cells.has(key(o.r,c1+1))&&!used.has(key(o.r,c1+1)))c1++;
+    while(c0-1>=0&&!hasV(c0,o.r)&&!cells.has(key(o.r,c0-1))&&!used.has(key(o.r,c0-1))&&Math.abs((o.x+o.x2)/2-(xs[c0-1]+xs[c1+1])/2)<Math.abs((o.x+o.x2)/2-(xs[c0]+xs[c1+1])/2))c0--;
+    let r1=o.r;const boxed=hasV(c0,o.r)&&hasV(c1+1,o.r);
+    while(boxed&&r1+1<R&&!hasH(r1+1,c0)&&[...Array(c1-c0+1).keys()].every(q=>!cells.has(key(r1+1,c0+q))&&!used.has(key(r1+1,c0+q)))&&hasV(c0,r1+1)&&hasV(c1+1,r1+1))r1++;
+    for(let r=o.r;r<=r1;r++)for(let c=c0;c<=c1;c++)used.add(key(r,c));
+    o.c0=c0;o.c1=c1;o.r1=r1;if(c1>c0||r1>o.r)merges.push({s:{r:o.r,c:c0},e:{r:r1,c:c1}});
+    const L=xs[c0],Rr=xs[c1+1],mid=(o.x+o.x2)/2;o.h=Math.abs(mid-(L+Rr)/2)<(Rr-L)*0.08&&c1>c0||Math.abs(mid-(L+Rr)/2)<3?'center':Rr-o.x2<Math.max(4,o.x-L)*0.5?'right':'left'}
+  return {xs,ys,cells:[...cells.values()],merges,bV,bH,fills,hasV,hasH}}
+function buildXlsxGrid(wb,pg,i,get,font){const g=pg.grid,R=g.ys.length-1,C=g.xs.length-1;const ws={};
+  const thin={style:'thin',color:{rgb:'000000'}};
+  const fillAt=(r,c)=>{const cx=(g.xs[c]+g.xs[c+1])/2,cy=(g.ys[r]+g.ys[r+1])/2;const f=g.fills.filter(f=>cx>=f.x&&cx<=f.x+f.w&&cy>=f.y&&cy<=f.y+f.h).pop();return f&&f.c};
+  const byKey=new Map(g.cells.map(o=>[o.r+','+o.c0,o]));
+  for(let r=0;r<R;r++)for(let c=0;c<C;c++){const o=byKey.get(r+','+c);const st={alignment:{vertical:'center',wrapText:true},font:{name:font,sz:10}};
+    const b={};if(g.hasV(c,r))b.left=thin;if(g.hasV(c+1,r))b.right=thin;if(g.hasH(r,c))b.top=thin;if(g.hasH(r+1,c))b.bottom=thin;if(Object.keys(b).length)st.border=b;
+    const f=fillAt(r,c);if(f)st.fill={patternType:'solid',fgColor:{rgb:f}};
+    let cell=null;if(o){const v=get(o.s);st.font.sz=Math.max(6,Math.min(36,Math.round(o.fs)));st.alignment.horizontal=o.h;
+      const n=v.replace(/,/g,'');if(/^-?\d{1,15}(\.\d+)?$/.test(n)&&/\d/.test(v)){cell={t:'n',v:Number(n)};if(/,/.test(v))cell.z='#,##0'+(n.includes('.')?'.'+'0'.repeat(n.split('.')[1].length):'')}else cell={t:'s',v}}
+    else if(st.border||st.fill)cell={t:'s',v:''};
+    if(cell){cell.s=st;ws[XLSX.utils.encode_cell({r,c})]=cell}}
+  ws['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:Math.max(0,R-1),c:Math.max(0,C-1)}});ws['!merges']=g.merges;
+  ws['!cols']=[...Array(C).keys()].map(c=>({wpx:Math.max(8,Math.round((g.xs[c+1]-g.xs[c])*96/72))}));
+  ws['!rows']=[...Array(R).keys()].map(r=>({hpt:Math.max(6,Math.round((g.ys[r+1]-g.ys[r])*10)/10)}));
+  ws['!margins']={left:0.3,right:0.3,top:0.4,bottom:0.4,header:0.2,footer:0.2};
+  XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1))}
+function buildXlsx(pages,get,font){const wb=XLSX.utils.book_new();
+  pages.forEach((pg,i)=>{if(pg.grid)return buildXlsxGrid(wb,pg,i,get,font||'Meiryo');const XL=xlsxLines(pg);const xs=[];for(const L of XL)for(const c of L.ch)if(!isNum(c.s))xs.push(c.x);if(!xs.length)xs.push(0);xs.sort((a,b)=>a-b);const cols=[];for(const x of xs){if(!cols.length||x-cols[cols.length-1]>8)cols.push(x)}
     const aoa=XL.map(L=>{const r=[];for(const c of L.ch){let j=0;const ax=isNum(c.s)?c.x2-1:c.x+4;for(let q=0;q<cols.length;q++)if(cols[q]<=ax)j=q;while(r[j]!=null&&j<cols.length)j++;const v=get(c.s);r[j]=/^-?\d{1,15}(\.\d+)?$/.test(v)?Number(v):v}for(let q=0;q<r.length;q++)if(r[q]==null)r[q]='';return r});
     const ws=XLSX.utils.aoa_to_sheet(aoa.length?aoa:[['']]);ws['!cols']=cols.map((x,q)=>({wch:Math.max(6,Math.min(60,Math.round(((cols[q+1]||pg.W-20)-x)/6)))}));
     XLSX.utils.book_append_sheet(wb,ws,'P'+(i+1))});
@@ -460,7 +509,7 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   if(!totalText)log('　這份 PDF 沒有文字資料（可能是掃描檔），只能保留圖片，無法翻譯','warn');
   // 画像・色
   const SC=2;
-  for(const pg of pages){if(fmt==='xlsx')break;const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
+  for(const pg of pages){if(fmt==='xlsx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full)pg.grid=buildGrid(pg,sh.ev,SC)}catch(e){console.error(e)}continue}const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
     for(const b of pg.blocks){if(!full)break;const x=b.type==='p'?b.x:b.ch[0].x,x2=b.type==='p'?b.x2:b.ch[b.ch.length-1].x2,top=b.y-b.fs,h=b.type==='p'?(b.lines[b.lines.length-1].y-b.y+b.fs*1.2):b.fs*1.2;const c=colorOf(full,bare,SC,x,top,x2-x,h);b.color=nearBlack(c)?'000000':c}
     if(fmt==='pptx'){const sh=await pdfRenderShapes(pg,SC);if(sh.full){pg.bg=bare.toDataURL('image/png')}else{pg.bg=sh.bg;pg.ev=sh.ev}}
     else{const big=pg.imgs.filter(r=>r.w*r.h>pg.W*pg.H*0.85);const list=!pg.nText?[{x:0,y:0,w:pg.W,h:pg.H}]:big.length?[]:pg.imgs;
@@ -469,12 +518,12 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
     bare.width=bare.height=0;if(full)full.width=full.height=0;
     prog(opt.p0+opt.ps*(0.1+0.15*(pages.indexOf(pg)+1)/N))}
   // 翻訳する単位
-  const units=[];pages.forEach((pg,i)=>{const lab=UIL==='ja'?'p.'+(i+1):'第 '+(i+1)+' 頁';if(fmt==='xlsx'){for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else for(const b of pg.blocks){if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}});
+  const units=[];pages.forEach((pg,i)=>{const lab=UIL==='ja'?'p.'+(i+1):'第 '+(i+1)+' 頁';if(fmt==='xlsx'){if(pg.grid){for(const o of pg.grid.cells.slice().sort((a,b)=>a.r-b.r||a.c-b.c))units.push({src:o.s,label:lab})}else for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else for(const b of pg.blocks){if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}});
   let tr=new Map(),font=LANG.ja.font,suffix='';
   if(tgt!=='none'&&units.length){font=LANG[tgt].font;suffix='_'+tgt;log('　翻成 '+LANG[tgt].name+' …');tr=await translateAll(units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.25+0.65*p)))}
   else{const s=units.map(u=>u.src).join('');font=KANA.test(s)?LANG.ja.font:CJK.test(s)?LANG.zh.font:LANG.en.font}
   const get=s=>{const r=tr.get(s);return r?r.t:s};
-  const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):buildXlsx(pages,get);
+  const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):buildXlsx(pages,get,font);
   addOut(blob,base+suffix+'.'+fmt);
   if(opt.bi&&tgt!=='none'&&units.length)addOut(await buildBilingual(units,tr,f.name,font),base+'_對照.docx')}
 
