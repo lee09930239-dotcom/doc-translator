@@ -121,7 +121,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-12-03b';
+const VERSION='2026-12-07a';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -378,10 +378,21 @@ function guessFmt(info,pages){const s=((info.Creator||'')+' '+(info.Producer||''
 
 // ---------- PDF → Word ----------
 async function buildDocx(pages,get,font){const D=docx;const sections=[];
-  for(const pg of pages){const ml=Math.min(90,Math.max(28,Math.min(...pg.blocks.map(b=>b.type==='p'?b.x:b.ch[0].x),pg.W)-2)),tw=v=>Math.round(v*20);
+  for(const pg of pages){const ml=Math.min(90,Math.max(28,Math.min(...pg.blocks.map(b=>b.type==='p'?b.x:b.ch[0].x),...(pg.tables||[]).map(t=>t.x0+2),pg.W)-2)),tw=v=>Math.round(v*20);
     const items=[];
     const run=(t,fs,color)=>new D.TextRun({text:t,size:Math.round(fs*2),color:color||undefined,font:{ascii:font,eastAsia:font,hAnsi:font}});
     const BB={style:D.BorderStyle.SINGLE,size:4,color:'999999'},bord={top:BB,bottom:BB,left:BB,right:BB};
+    const NB={style:D.BorderStyle.NONE,size:0,color:'FFFFFF'},TB={style:D.BorderStyle.SINGLE,size:4,color:'000000'};
+    for(const t of pg.tables||[]){const R=t.ys.length-1,C=t.xs.length-1;const cw=[...Array(C).keys()].map(c=>t.xs[c+1]-t.xs[c]);const rows=[];
+      for(let r=0;r<R;r++){const ch=[];for(const o of t.cells){if(o.r!==r)continue;const fs=Math.max(6,Math.min(48,o.fs||10.5));
+          ch.push({c:o.c,cell:new D.TableCell({columnSpan:o.c1-o.c+1,rowSpan:o.r1-o.r+1,verticalAlign:D.VerticalAlign.CENTER,
+            width:{size:tw(t.xs[o.c1+1]-t.xs[o.c]),type:D.WidthType.DXA},margins:{left:60,right:60,top:20,bottom:20},
+            shading:o.fill?{fill:o.fill,type:D.ShadingType.CLEAR,color:'auto'}:undefined,
+            borders:{left:o.bL?TB:NB,right:o.bR?TB:NB,top:o.bT?TB:NB,bottom:o.bB?TB:NB},
+            children:[new D.Paragraph({alignment:o.h==='center'?D.AlignmentType.CENTER:o.h==='right'?D.AlignmentType.RIGHT:D.AlignmentType.LEFT,spacing:{before:0,after:0},children:o.s?[run(get(o.s),fs)]:[]})]})})}
+        ch.sort((a,b)=>a.c-b.c);rows.push(new D.TableRow({height:{value:tw(t.ys[r+1]-t.ys[r]),rule:D.HeightRule.ATLEAST},children:ch.map(x=>x.cell)}))}
+      items.push({y:t.y0,p:new D.Table({rows,layout:D.TableLayoutType.FIXED,columnWidths:cw.map(tw),width:{size:tw(t.x1-t.x0),type:D.WidthType.DXA},indent:{size:tw(Math.max(0,t.x0-ml)),type:D.WidthType.DXA}})});
+      items.push({y:t.y0+0.01,p:new D.Paragraph({spacing:{after:0},children:[]})})}
     const bl=pg.blocks;
     for(let i=0;i<bl.length;i++){const b=bl[i];const fs=Math.max(6,Math.min(48,b.fs));const top=b.y-b.fs;
       if(b.type==='p'){items.push({y:top,p:new D.Paragraph({indent:{left:tw(Math.max(0,b.x-ml))},spacing:{after:Math.round(fs*6)},children:[run(get(b.s),fs,b.color)]})});continue}
@@ -398,7 +409,7 @@ async function buildDocx(pages,get,font){const D=docx;const sections=[];
       items.push({y:top+0.01,p:new D.Paragraph({spacing:{after:0},children:[]})})}
     for(const im of pg.imgData||[]){const maxW=pg.W-ml*2;const k=Math.min(1,maxW/im.w);items.push({y:im.y,p:new D.Paragraph({indent:{left:tw(Math.max(0,Math.min(im.x-ml,maxW-im.w*k)))},children:[new D.ImageRun({data:im.buf,transformation:{width:Math.round(im.w*k*96/72),height:Math.round(im.h*k*96/72)}})]})})}
     items.sort((a,b)=>a.y-b.y);
-    sections.push({properties:{page:{size:{width:tw(pg.W),height:tw(pg.H),orientation:pg.W>pg.H?D.PageOrientation.LANDSCAPE:D.PageOrientation.PORTRAIT},margin:{top:tw(Math.min(100,Math.max(20,Math.min(pg.H,...pg.blocks.map(b=>b.y-b.fs*1.3),...(pg.imgData||[]).map(m=>m.y))-4))),bottom:tw(36),left:tw(ml),right:tw(ml)}}},children:items.length?items.map(i=>i.p):[new D.Paragraph('')]})}
+    sections.push({properties:{page:{size:{width:tw(Math.min(pg.W,pg.H)),height:tw(Math.max(pg.W,pg.H)),orientation:pg.W>pg.H?D.PageOrientation.LANDSCAPE:D.PageOrientation.PORTRAIT},margin:{top:tw(Math.min(100,Math.max(20,Math.min(pg.H,...pg.blocks.map(b=>b.y-b.fs*1.3),...(pg.tables||[]).map(t=>t.y0-2),...(pg.imgData||[]).map(m=>m.y))-4))),bottom:tw(36),left:tw(ml),right:tw(ml)}}},children:items.length?items.map(i=>i.p):[new D.Paragraph('')]})}
   return D.Packer.toBlob(new D.Document({sections}))}
 // ---------- PDF → PowerPoint ----------
 const SC_PPT=2;
@@ -456,6 +467,47 @@ function buildGrid(pg,ev,sc){const bV=[],bH=[],gV=[],gH=[],fills=[];const P=v=>v
     o.c0=c0;o.c1=c1;o.r1=r1;if(c1>c0||r1>o.r)merges.push({s:{r:o.r,c:c0},e:{r:r1,c:c1}});
     const L=xs[c0],Rr=xs[c1+1],mid=(o.x+o.x2)/2;o.h=Math.abs(mid-(L+Rr)/2)<(Rr-L)*0.08&&c1>c0||Math.abs(mid-(L+Rr)/2)<3?'center':Rr-o.x2<Math.max(4,o.x-L)*0.5?'right':'left'}
   return {xs,ys,cells:[...cells.values()],merges,bV,bH,fills,hasV,hasH}}
+// Word 用:框線から表を見つけ、セル(結合含む)を作る
+function findTables(pg,ev,sc){const bV=[],bH=[],fills=[];const P=v=>v/sc;
+  for(const e of ev){
+    if(e.k==='line'){const x1=P(e.x1),x2=P(e.x2),y1=P(e.y1),y2=P(e.y2);if(Math.abs(x2-x1)<1.5&&Math.abs(y2-y1)>2)bV.push({x:(x1+x2)/2,a:Math.min(y1,y2),b:Math.max(y1,y2)});else if(Math.abs(y2-y1)<1.5&&Math.abs(x2-x1)>2)bH.push({y:(y1+y2)/2,a:Math.min(x1,x2),b:Math.max(x1,x2)})}
+    else if(e.k==='box'||e.k==='rect'){const x=P(e.x),y=P(e.y),w=P(e.w),h=P(e.h);
+      if(e.k==='rect'&&w<2.5&&h>2){bV.push({x:x+w/2,a:y,b:y+h});continue}
+      if(e.k==='rect'&&h<2.5&&w>2){bH.push({y:y+h/2,a:x,b:x+w});continue}
+      if(e.k==='box'){bV.push({x,a:y,b:y+h},{x:x+w,a:y,b:y+h});bH.push({y,a:x,b:x+w},{y:y+h,a:x,b:x+w})}
+      else if(e.fill&&e.fill.c!=='FFFFFF'&&w>3&&h>3)fills.push({x,y,w,h,c:e.fill.c})}}
+  // 触れ合う線をまとめて 1 つの表に
+  const segs=[...bV.map(g=>({v:1,g,x0:g.x,x1:g.x,y0:g.a,y1:g.b})),...bH.map(g=>({v:0,g,x0:g.a,x1:g.b,y0:g.y,y1:g.y}))];
+  const par=segs.map((_,k)=>k);const f=k=>par[k]===k?k:(par[k]=f(par[k]));
+  for(let a=0;a<segs.length;a++)for(let b=a+1;b<segs.length;b++){const A=segs[a],B=segs[b];if(A.x0<=B.x1+2&&B.x0<=A.x1+2&&A.y0<=B.y1+2&&B.y0<=A.y1+2)par[f(a)]=f(b)}
+  const groups=new Map();segs.forEach((g,k)=>{const r=f(k);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(g)});
+  const lines=xlsxLines(pg),tables=[];
+  for(const G of groups.values()){const V=G.filter(g=>g.v).map(g=>g.g),H=G.filter(g=>!g.v).map(g=>g.g);if(V.length<2||H.length<2)continue;
+    const xs=clusterVals(V.map(g=>g.x),2.5),ys=clusterVals(H.map(g=>g.y),2.5);if(xs.length<2||ys.length<2)continue;
+    const X0=xs[0],X1=xs[xs.length-1],Y0=ys[0],Y1=ys[ys.length-1];if(X1-X0<30||Y1-Y0<8)continue;
+    const R=ys.length-1,C=xs.length-1;if(R*C<2)continue; // 1 マスだけの枠は表にしない
+    if((X1-X0)*(Y1-Y0)>pg.W*pg.H*0.6&&R*C<4)continue;
+    const cover=(segs,pos,a,b,isV)=>segs.some(g=>Math.abs((isV?g.x:g.y)-pos)<2&&Math.min(g.b,b)-Math.max(g.a,a)>=(b-a)*0.6);
+    const hasV=(c,r)=>cover(V,xs[c],ys[r],ys[r+1],true),hasH=(r,c)=>cover(H,ys[r],xs[c],xs[c+1],false);
+    const find=(arr,v)=>{let i=0;for(let k=0;k<arr.length-1;k++)if(arr[k]<=v)i=k;return i};
+    // 結合セル:縦線がなければ横に、横線がなければ縦につなぐ
+    const own=[...Array(R)].map(()=>Array(C).fill(null)),cells=[];
+    for(let r=0;r<R;r++)for(let c=0;c<C;c++){if(own[r][c])continue;let c1=c;while(c1+1<C&&!hasV(c1+1,r)&&!own[r][c1+1])c1++;
+      let r1=r;while(r1+1<R&&[...Array(c1-c+1).keys()].every(q=>!hasH(r1+1,c+q)&&!own[r1+1][c+q])&&hasV(c,r1+1)===hasV(c,r)&&hasV(c1+1,r1+1)===hasV(c1+1,r))r1++;
+      const o={r,c,r1,c1,parts:[],fs:0,x:1e9,x2:-1e9};for(let a=r;a<=r1;a++)for(let b=c;b<=c1;b++)own[a][b]=o;cells.push(o)}
+    for(const L of lines)for(const ch of L.ch){if(L.y<Y0-1||L.y-ch.fs*0.3>Y1+1||ch.x<X0-2||ch.x2>X1+2)continue;
+      const o=own[find(ys,L.y-ch.fs*0.35)][find(xs,ch.x+1)];o.parts.push({y:L.y,x:ch.x,s:ch.s});o.fs=Math.max(o.fs,ch.fs);o.x=Math.min(o.x,ch.x);o.x2=Math.max(o.x2,ch.x2)}
+    let n=0;for(const o of cells){o.parts.sort((a,b)=>a.y-b.y||a.x-b.x);let t='',ly=null;for(const q of o.parts){t=ly==null?q.s:Math.abs(q.y-ly)<o.fs*0.5?t+' '+q.s:joinCJK(t,q.s);ly=q.y}o.s=t;if(t)n++;
+      const L=xs[o.c],Rr=xs[o.c1+1],mid=(o.x+o.x2)/2;o.h=!t||o.x2-o.x>(Rr-L)*0.8?'left':Math.abs(mid-(L+Rr)/2)<Math.max(3,(Rr-L)*0.08)&&o.x-L>4?'center':Rr-o.x2<Math.max(4,o.x-L)*0.5?'right':'left';
+      const cx=(L+Rr)/2,cy=(ys[o.r]+ys[o.r1+1])/2;const fl=fills.filter(F=>cx>=F.x&&cx<=F.x+F.w&&cy>=F.y&&cy<=F.y+F.h).pop();o.fill=fl&&fl.c;
+      o.bL=hasV(o.c,o.r);o.bR=hasV(o.c1+1,o.r);o.bT=hasH(o.r,o.c);o.bB=hasH(o.r1+1,o.c)}
+    if(!n)continue;
+    tables.push({xs,ys,cells,x0:X0,x1:X1,y0:Y0,y1:Y1})}
+  return tables}
+// 表の中の文字を通常の段落・行から外す
+function dropInTables(pg){const T=pg.tables||[];if(!T.length)return;const inT=(y,x,x2)=>T.some(t=>y>=t.y0-1&&y<=t.y1+1&&x>=t.x0-2&&x2<=t.x1+2);
+  pg.blocks=pg.blocks.filter(b=>{if(b.type==='p'){b.lines=b.lines.filter(c=>!inT(c.y,c.x,c.x2));if(!b.lines.length)return false;b.y=b.lines[0].y;b.x=Math.min(...b.lines.map(c=>c.x));b.s=b.lines.map(c=>c.s).reduce((a,c)=>joinCJK(a,c));return true}
+    b.ch=b.ch.filter(c=>!inT(b.y,c.x,c.x2));return b.ch.length>0})}
 const txtW=(s,sz)=>{let w=0;for(const ch of s)w+=/[\u1100-\uffef]/.test(ch)?sz:sz*0.56;return w};
 function buildXlsxGrid(wb,pg,i,get,font){const g=pg.grid,R=g.ys.length-1,C=g.xs.length-1;const ws={};const rh=[...Array(R).keys()].map(r=>g.ys[r+1]-g.ys[r]);
   const thin={style:'thin',color:{rgb:'000000'}};
@@ -520,7 +572,7 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   if(!totalText)log('　這份 PDF 沒有文字資料（可能是掃描檔），只能保留圖片，無法翻譯','warn');
   // 画像・色
   const SC=2;
-  for(const pg of pages){if(fmt==='xlsx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full)pg.grid=buildGrid(pg,sh.ev,SC)}catch(e){console.error(e)}continue}const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
+  for(const pg of pages){if(fmt==='xlsx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full)pg.grid=buildGrid(pg,sh.ev,SC)}catch(e){console.error(e)}continue}if(fmt==='docx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full){pg.tables=findTables(pg,sh.ev,SC);dropInTables(pg)}}catch(e){console.error(e)}}const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
     for(const b of pg.blocks){if(!full)break;const x=b.type==='p'?b.x:b.ch[0].x,x2=b.type==='p'?b.x2:b.ch[b.ch.length-1].x2,top=b.y-b.fs,h=b.type==='p'?(b.lines[b.lines.length-1].y-b.y+b.fs*1.2):b.fs*1.2;const c=colorOf(full,bare,SC,x,top,x2-x,h);b.color=nearBlack(c)?'000000':c}
     if(fmt==='pptx'){const sh=await pdfRenderShapes(pg,SC);if(sh.full){pg.bg=bare.toDataURL('image/png')}else{pg.bg=sh.bg;pg.ev=sh.ev}}
     else{const big=pg.imgs.filter(r=>r.w*r.h>pg.W*pg.H*0.85);const list=!pg.nText?[{x:0,y:0,w:pg.W,h:pg.H}]:big.length?[]:pg.imgs;
@@ -529,7 +581,7 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
     bare.width=bare.height=0;if(full)full.width=full.height=0;
     prog(opt.p0+opt.ps*(0.1+0.15*(pages.indexOf(pg)+1)/N))}
   // 翻訳する単位
-  const units=[];pages.forEach((pg,i)=>{const lab=UIL==='ja'?'p.'+(i+1):'第 '+(i+1)+' 頁';if(fmt==='xlsx'){if(pg.grid){for(const o of pg.grid.cells.slice().sort((a,b)=>a.r-b.r||a.c-b.c))units.push({src:o.s,label:lab})}else for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else for(const b of pg.blocks){if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}});
+  const units=[];pages.forEach((pg,i)=>{const lab=UIL==='ja'?'p.'+(i+1):'第 '+(i+1)+' 頁';if(fmt==='xlsx'){if(pg.grid){for(const o of pg.grid.cells.slice().sort((a,b)=>a.r-b.r||a.c-b.c))units.push({src:o.s,label:lab})}else for(const L of xlsxLines(pg))for(const c of L.ch)units.push({src:c.s,label:lab})}else{const T=(pg.tables||[]).map(t=>({y:t.y0,t}));const B=pg.blocks.map(b=>({y:b.y-b.fs,b}));for(const it of [...T,...B].sort((a,b)=>a.y-b.y)){if(it.t){for(const o of it.t.cells)if(o.s)units.push({src:o.s,label:lab});continue}const b=it.b;if(b.type==='p')units.push({src:b.s,label:lab});else for(const c of b.ch)units.push({src:c.s,label:lab})}}});
   let tr=new Map(),font=LANG.ja.font,suffix='';
   if(tgt!=='none'&&units.length){font=LANG[tgt].font;suffix='_'+tgt;log('　翻成 '+LANG[tgt].name+' …');tr=await translateAll(units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.25+0.65*p)))}
   else{const s=units.map(u=>u.src).join('');font=KANA.test(s)?LANG.ja.font:CJK.test(s)?LANG.zh.font:LANG.en.font}
