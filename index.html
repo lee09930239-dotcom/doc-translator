@@ -76,8 +76,8 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <div class="top"><h1>文件翻譯工具</h1><div class="seg" id="uiLang"><button data-l="zh">中文</button><button data-l="ja">日本語</button></div></div>
 <p class="sub">Word・Excel・PowerPoint・PDF ／ 中・日・英 互譯</p>
 
-<div id="drop" tabindex="0"><b>點這裡選檔案（電腦可直接拖進來）</b><small>.docx .xlsx .pptx .pdf（可一次多個）</small></div>
-<input id="pick" type="file" multiple accept=".docx,.xlsx,.pptx,.pdf" hidden>
+<div id="drop" tabindex="0"><b>點這裡選檔案（電腦可直接拖進來）</b><small>.docx .xlsx .pptx .pdf .jpg .png（可一次多個）</small></div>
+<input id="pick" type="file" multiple accept=".docx,.xlsx,.pptx,.pdf,.jpg,.jpeg,.png" hidden>
 <ul id="files"></ul>
 
 <div class="card">
@@ -101,6 +101,15 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
       <option value="xlsx">Excel</option>
     </select></label>
     <label class="chk"><input type="checkbox" id="bi" checked> 另外產生原文對照檔</label>
+    <label class="chk"><input type="checkbox" id="aiPack"> AI 閱讀包（zip）</label>
+    <label id="docTypeWrap" class="hidden"><span>文件類型</span><select id="docType">
+      <option value="auto">自動判斷</option>
+      <option value="1">純文字文件</option>
+      <option value="2">規格書・合約</option>
+      <option value="3">簡報（PPT）</option>
+      <option value="4">設備照片・流程圖</option>
+      <option value="5">Excel</option>
+    </select></label>
   </div>
   <div style="margin-top:14px"><button id="go" disabled>開始</button></div>
   <div class="bar"><i id="bar"></i></div>
@@ -121,7 +130,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-12-07a';
+const VERSION='2026-12-13a';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -134,6 +143,7 @@ let files=[];
 // ---------- UI ----------
 const LS=(()=>{try{return localStorage}catch(e){return null}})();
 try{for(const k of ['src','tgt','pdfFmt']){const v=LS&&LS.getItem('dt_'+k);if(v)$('#'+k).value=v;$('#'+k).onchange=()=>{try{LS.setItem('dt_'+k,$('#'+k).value)}catch(e){}}}}catch(e){}
+$('#aiPack').onchange=()=>{$('#docTypeWrap').classList.toggle('hidden',!$('#aiPack').checked)};
 const drop=$('#drop');
 drop.onclick=()=>$('#pick').click();
 drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')$('#pick').click()};
@@ -142,7 +152,7 @@ drop.ondragleave=()=>drop.classList.remove('on');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('on');addFiles(e.dataTransfer.files)};
 $('#pick').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 function extOf(n){return (n.split('.').pop()||'').toLowerCase()}
-function addFiles(list){for(const f of list){if(['docx','xlsx','pptx','pdf'].includes(extOf(f.name)))files.push(f);else log('不支援的格式（舊版 .doc .xls .ppt 請先另存成新格式）：'+f.name,'warn')}renderFiles()}
+function addFiles(list){for(const f of list){if(['docx','xlsx','pptx','pdf','jpg','jpeg','png'].includes(extOf(f.name)))files.push(f);else log('不支援的格式（舊版 .doc .xls .ppt 請先另存成新格式）：'+f.name,'warn')}renderFiles()}
 function renderFiles(){$('#files').innerHTML='';files.forEach((f,i)=>{const li=document.createElement('li');li.innerHTML='<span></span><span></span>';li.firstChild.textContent=f.name;li.lastChild.textContent=(f.size/1024).toFixed(0)+' KB ✕';li.lastChild.style.cursor='pointer';li.lastChild.onclick=()=>{files.splice(i,1);renderFiles()};$('#files').appendChild(li)});$('#go').disabled=!files.length}
 function log(t,c){const s=document.createElement('span');if(c)s.className=c;s.textContent=t+'\n';$('#log').appendChild(s);$('#log').scrollTop=1e9}
 function prog(p){$('#bar').style.width=Math.round(p*100)+'%'}
@@ -554,13 +564,83 @@ async function buildBilingual(units,tr,title,font){const D=docx;const rows=[];le
     new D.Paragraph({children:[new D.TextRun({text:U(gt?'黃色＝Gemini 無法使用時改用 Google 翻譯，請特別檢查。紅色＝沒有翻到，保留原文。':'全部由 Gemini 翻譯（已套用名詞對照表）。'),size:18,color:'666666'})]})];
   return D.Packer.toBlob(new D.Document({sections:[{properties:{page:{margin:{top:720,bottom:720,left:720,right:720}}},children:[...head,new D.Table({width:{size:100,type:D.WidthType.PERCENTAGE},rows})]}]}))}
 
+
+// ---------- AI 閱讀包（依文件類型打包 zip，不呼叫 AI） ----------
+const mdEsc=s=>String(s==null?'':s).replace(/\|/g,'\\|').replace(/\s*\n\s*/g,' ').trim();
+function mdTable(rows){rows=rows.filter(r=>r.some(c=>String(c).trim()));if(!rows.length)return'';const C=Math.max(...rows.map(r=>r.length));const norm=rows.map(r=>[...Array(C).keys()].map(i=>mdEsc(r[i]==null?'':r[i])));return['| '+norm[0].join(' | ')+' |','| '+Array(C).fill('---').join(' | ')+' |',...norm.slice(1).map(r=>'| '+r.join(' | ')+' |')].join('\n')}
+async function packZip(base,md,extra){const z=new JSZip();z.file('README.txt','AI 請先讀 document.md，需要時再看 images 或 original\n');z.file('document.md',md.endsWith('\n')?md:md+'\n');for(const [path,data] of extra)z.file(path,data);addOut(await z.generateAsync({type:'blob',mimeType:'application/zip',compression:'DEFLATE'}),base+'_AI閱讀包.zip');log('　AI 閱讀包完成')}
+async function docxMd(o,get){const d=o.docs.find(x=>x.p==='word/document.xml');const out=['## 第 1 頁',''];if(!d)return out.join('\n');
+  const pText=p=>Array.from(p.getElementsByTagNameNS(NS.w,'t')).map(t=>t.textContent).join('');
+  const body=d.doc.getElementsByTagNameNS(NS.w,'body')[0];if(!body)return out.join('\n');
+  for(const el of body.children){if(el.localName==='p'){const t=pText(el);if(t.trim())out.push(get(t),'')}
+    else if(el.localName==='tbl'){const rows=[];for(const tr of el.children)if(tr.localName==='tr'){const cells=[];for(const tc of tr.children)if(tc.localName==='tc')cells.push(Array.from(tc.children).filter(c=>c.localName==='p').map(p=>get(pText(p))).filter(x=>x.trim()).join(' '));rows.push(cells)}const t=mdTable(rows);if(t)out.push(t,'')}}
+  return out.join('\n')}
+async function pptxMd(o,get,collect){const slides=o.docs.filter(d=>/^ppt\/slides\/slide\d+\.xml$/.test(d.p)).sort((a,b)=>natural(a.p,b.p));const out=[];
+  for(let i=0;i<slides.length;i++){out.push('## 投影片 '+(i+1),'');let imgN=0;const rels={};
+    const relPath=slides[i].p.replace('ppt/slides/','ppt/slides/_rels/')+'.rels';
+    if(o.zip.file(relPath)){const rd=new DOMParser().parseFromString(await o.zip.file(relPath).async('string'),'application/xml');for(const r of rd.getElementsByTagName('Relationship'))rels[r.getAttribute('Id')]=r.getAttribute('Target')}
+    const walk=async el=>{for(const c of el.children){
+      if(c.localName==='pic'){const blip=c.getElementsByTagNameNS(NS.a,'blip')[0];const id=blip&&blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','embed');const target=id&&rels[id];
+        if(target&&collect){const path=target.charAt(0)==='/'?target.slice(1):'ppt/'+target.replace(/^\.\.\//,'');const file=o.zip.file(path);if(file){imgN++;const name='images/s'+(i+1)+'_img'+imgN+'.'+(path.split('.').pop()||'png').toLowerCase();collect.push([name,await file.async('blob')]);out.push('[圖：'+name+']','')}}}
+      else if(c.localName==='tbl'){const rows=[];for(const tr of c.children)if(tr.localName==='tr'){const cells=[];for(const tc of tr.children)if(tc.localName==='tc')cells.push(Array.from(tc.getElementsByTagNameNS(NS.a,'p')).map(p=>get(Array.from(p.getElementsByTagNameNS(NS.a,'t')).map(t=>t.textContent).join(''))).filter(x=>x.trim()).join(' '));rows.push(cells)}const t=mdTable(rows);if(t)out.push(t,'')}
+      else if(c.localName==='txBody'||c.localName==='txSp'){for(const p of c.children)if(p.localName==='p'){const t=Array.from(p.getElementsByTagNameNS(NS.a,'t')).map(x=>x.textContent).join('');if(t.trim())out.push(get(t),'')}}
+      else await walk(c)}};
+    await walk(slides[i].doc.documentElement)}
+  return out.join('\n')}
+async function xlsxMd(f,get){const wb=XLSX.read(await f.arrayBuffer());const out=[];
+  for(const name of wb.SheetNames){out.push('## '+name,'');let aoa=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:false}).map(r=>r.map(c=>get(String(c==null?'':c))));
+    const C=Math.max(0,...aoa.map(r=>r.length)),keep=[];for(let c=0;c<C;c++)if(aoa.some(r=>String(r[c]==null?'':r[c]).trim()))keep.push(c);
+    aoa=aoa.filter(r=>r.some(c=>String(c).trim())).map(r=>keep.map(c=>r[c]==null?'':r[c]));
+    const over=aoa.length>200;if(over)aoa=aoa.slice(0,200);
+    const t=mdTable(aoa);if(t)out.push(t,'');if(over)out.push('以下省略，請看原檔','')}
+  return out.join('\n')}
+const mediaOf=o=>Object.keys(o.zip.files).filter(p=>/\/media\//.test(p)&&/\.(png|jpe?g|gif|bmp|webp)$/i.test(p)).sort(natural);
+async function officePack(f,kind,base,o,get,type){const extra=[];let md='';
+  if(type===4){const lines=[];let n=0;
+    for(const p of mediaOf(o)){n++;const name='images/img'+n+'.'+p.split('.').pop().toLowerCase();extra.push([name,await o.zip.file(p).async('blob')]);lines.push('圖 '+n+'：'+name+' ／ 描述：（待補）')}
+    if(!n){extra.push(['original/'+f.name,f]);lines.push('圖 1：original/'+f.name+' ／ 描述：（待補）')}
+    md=lines.join('\n')}
+  else{if(kind==='docx')md=await docxMd(o,get);else if(kind==='pptx')md=await pptxMd(o,get,type===3?extra:null);else md=await xlsxMd(f,get);
+    if(type===3&&kind!=='pptx'){let n=0;for(const p of mediaOf(o)){n++;const name='images/img'+n+'.'+p.split('.').pop().toLowerCase();extra.push([name,await o.zip.file(p).async('blob')]);md+='\n[圖：'+name+']\n'}}
+    if(type===2||type===5)extra.push(['original/'+f.name,f])}
+  await packZip(base,md,extra)}
+function pdfPackType(info,pages,fmt){const s=((info.Creator||'')+' '+(info.Producer||'')).toLowerCase();
+  if(/powerpoint|impress|keynote/.test(s))return 3;
+  if(/excel|calc|spreadsheet|google sheets/.test(s))return 5;
+  const hasTable=pages.some(p=>(p.tables||[]).length||p.blocks.filter(b=>b.type==='row').length>=3);
+  if(/word|writer/.test(s))return hasTable?2:1;
+  if(fmt==='pptx')return 3;return hasTable?2:1}
+function pdfMd(pages,get,type){const out=[];
+  pages.forEach((pg,i)=>{out.push(type===3?'## 投影片 '+(i+1):'## 第 '+(i+1)+' 頁','');
+    if(type===4){out.push('圖 '+(i+1)+'：images/p'+(i+1)+'.png ／ 描述：（待補）','');return}
+    if(type===5&&pg.grid){const g=pg.grid,R=g.ys.length-1,C=g.xs.length-1;const rows=Array.from({length:R},()=>Array(C).fill(''));
+      for(const o of g.cells)if(o.s)rows[o.r][o.c0]=get(o.s);
+      const over=rows.length>200,t=mdTable(over?rows.slice(0,200):rows);if(t)out.push(t,'');if(over)out.push('以下省略，請看原檔','');return}
+    const items=[];
+    for(const t of pg.tables||[]){const R=t.ys.length-1,C=t.xs.length-1;const rows=Array.from({length:R},()=>Array(C).fill(''));for(const o of t.cells)if(o.s)rows[o.r][o.c]=get(o.s);items.push({y:t.y0,s:mdTable(rows)})}
+    const bl=pg.blocks;for(let j=0;j<bl.length;j++){const b=bl[j];
+      if(b.type==='p'){items.push({y:b.y-b.fs,s:get(b.s)});continue}
+      let k=j;while(k+1<bl.length&&bl[k+1].type==='row'&&bl[k+1].y-bl[k].y<bl[k].fs*3)k++;
+      const grp=bl.slice(j,k+1);j=k;
+      if(grp.length>1||b.ch.length>1){const xs=[];for(const r of grp)for(const c of r.ch)xs.push(c.x);xs.sort((a,b2)=>a-b2);const cols=[];for(const x of xs)if(!cols.length||x-cols[cols.length-1]>10)cols.push(x);
+        const rows=grp.map(r=>{const cell=cols.map(()=>[]);for(const c of r.ch){let q=0;for(let m=0;m<cols.length;m++)if(cols[m]<=c.x+4)q=m;cell[q].push(get(c.s))}return cell.map(t=>t.join(' '))});
+        items.push({y:b.y-b.fs,s:mdTable(rows)})}
+      else items.push({y:b.y-b.fs,s:get(b.ch[0].s)})}
+    if(type===3)(pg.packImgs||[]).forEach((im,m)=>items.push({y:im.y,s:'[圖：images/s'+(i+1)+'_img'+(m+1)+'.png]'}));
+    items.sort((a,b)=>a.y-b.y);for(const it of items)if(it.s&&it.s.trim())out.push(it.s,'')});
+  return out.join('\n')}
+
 // ---------- 全体の流れ ----------
 async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/\.[^.]+$/,'');let tgt=opt.tgt;
+  if(['jpg','jpeg','png'].includes(kind)){if(!opt.aiPack)return log('　圖片請勾選「AI 閱讀包（zip）」再開始','warn');
+    const name='images/'+f.name;await packZip(base,'圖 1：'+name+' ／ 描述：（待補）',[[name,f]]);return}
   if(kind!=='pdf'){log('讀取 '+f.name+' …');const o=await officeOpen(f,kind);log('　找到 '+o.units.length+' 段文字');
-    if(tgt==='none')return log('　Word/Excel/PPT 不需要轉檔，略過','warn');
+    const type=opt.docType!=='auto'?+opt.docType:({docx:1,pptx:3,xlsx:5}[kind]||1);
+    if(tgt==='none'){if(opt.aiPack){await officePack(f,kind,base,o,s=>s,type);return}return log('　Word/Excel/PPT 不需要轉檔，略過','warn')}
     log('　翻成 '+LANG[tgt].name+' …');
     const tr=await translateAll(o.units.map(u=>u.src),tgt,p=>prog(opt.p0+opt.ps*(0.1+0.8*p)));
     const units=o.units.map(u=>({src:u.src,label:u.label}));
+    if(opt.aiPack)await officePack(f,kind,base,o,s=>{const r=tr.get(s);return r?r.t:s},type);
     addOut(await officeBuild(o,kind,tr,LANG[tgt].font,tgt==='ja'),base+'_'+tgt+'.'+kind);
     if(opt.bi)addOut(await buildBilingual(units,tr,f.name,LANG[tgt].font),base+'_對照.docx');return}
   log('讀取 '+f.name+' …');const {pdf,info}=await pdfOpen(f);const N=pdf.numPages;if(N>150)throw new Error('頁數太多（'+N+' 頁），請先拆成 150 頁以下');
@@ -572,7 +652,9 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   if(!totalText)log('　這份 PDF 沒有文字資料（可能是掃描檔），只能保留圖片，無法翻譯','warn');
   // 画像・色
   const SC=2;
-  for(const pg of pages){if(fmt==='xlsx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full)pg.grid=buildGrid(pg,sh.ev,SC)}catch(e){console.error(e)}continue}if(fmt==='docx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full){pg.tables=findTables(pg,sh.ev,SC);dropInTables(pg)}}catch(e){console.error(e)}}const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
+  for(const pg of pages){if(opt.aiPack){try{if(pg.imgs.length){const bare0=await pdfRender(pg,SC,true);pg.packImgs=[];for(const r of pg.imgs.slice(0,30))pg.packImgs.push({...r,buf:await toBuf(crop(bare0,SC,r))});bare0.width=bare0.height=0}
+    if(opt.docType==='4')pg.packPage=await toBuf(await pdfRender(pg,SC,false))}catch(e){console.error(e)}}
+    if(fmt==='xlsx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full)pg.grid=buildGrid(pg,sh.ev,SC)}catch(e){console.error(e)}continue}if(fmt==='docx'){try{const sh=await pdfRenderShapes(pg,SC);if(!sh.full){pg.tables=findTables(pg,sh.ev,SC);dropInTables(pg)}}catch(e){console.error(e)}}const bare=await pdfRender(pg,SC,true);let full=null;if(pg.nText)full=await pdfRender(pg,SC,false);
     for(const b of pg.blocks){if(!full)break;const x=b.type==='p'?b.x:b.ch[0].x,x2=b.type==='p'?b.x2:b.ch[b.ch.length-1].x2,top=b.y-b.fs,h=b.type==='p'?(b.lines[b.lines.length-1].y-b.y+b.fs*1.2):b.fs*1.2;const c=colorOf(full,bare,SC,x,top,x2-x,h);b.color=nearBlack(c)?'000000':c}
     if(fmt==='pptx'){const sh=await pdfRenderShapes(pg,SC);if(sh.full){pg.bg=bare.toDataURL('image/png')}else{pg.bg=sh.bg;pg.ev=sh.ev}}
     else{const big=pg.imgs.filter(r=>r.w*r.h>pg.W*pg.H*0.85);const list=!pg.nText?[{x:0,y:0,w:pg.W,h:pg.H}]:big.length?[]:pg.imgs;
@@ -588,9 +670,14 @@ async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/
   const get=s=>{const r=tr.get(s);return r?r.t:s};
   const blob=fmt==='docx'?await buildDocx(pages,get,font):fmt==='pptx'?await buildPptx(pages,get,font):await buildXlsx(pages,get,font);
   addOut(blob,base+suffix+'.'+fmt);
-  if(opt.bi&&tgt!=='none'&&units.length)addOut(await buildBilingual(units,tr,f.name,font),base+'_對照.docx')}
+  if(opt.bi&&tgt!=='none'&&units.length)addOut(await buildBilingual(units,tr,f.name,font),base+'_對照.docx');
+  if(opt.aiPack){const type=opt.docType!=='auto'?+opt.docType:pdfPackType(info,pages,fmt);const extra=[];
+    if(type===2||type===5)extra.push(['original/'+f.name,f]);
+    if(type===3)pages.forEach((pg,i)=>(pg.packImgs||[]).forEach((im,m)=>extra.push(['images/s'+(i+1)+'_img'+(m+1)+'.png',new Blob([im.buf],{type:'image/png'})])));
+    if(type===4)pages.forEach((pg,i)=>{if(pg.packPage)extra.push(['images/p'+(i+1)+'.png',new Blob([pg.packPage],{type:'image/png'})])});
+    await packZip(base,pdfMd(pages,get,type),extra)}}
 
-$('#go').onclick=async()=>{SRC=$('#src').value;if(SRC===$('#tgt').value)return log('原文語言和目標語言相同','err');const opt={tgt:$('#tgt').value,pdfFmt:$('#pdfFmt').value,bi:$('#bi').checked};$('#go').disabled=true;$('#log').innerHTML='';prog(0);usage.inp=usage.out=0;
+$('#go').onclick=async()=>{SRC=$('#src').value;if(SRC===$('#tgt').value)return log('原文語言和目標語言相同','err');const opt={tgt:$('#tgt').value,pdfFmt:$('#pdfFmt').value,bi:$('#bi').checked,aiPack:$('#aiPack').checked,docType:$('#docType').value};$('#go').disabled=true;$('#log').innerHTML='';prog(0);usage.inp=usage.out=0;
   const list=files.slice();for(let i=0;i<list.length;i++){opt.p0=i/list.length;opt.ps=1/list.length;
     try{await processFile(list[i],opt);log('✓ '+list[i].name,'ok')}catch(e){console.error(e);log('✕ '+list[i].name+'：'+(e.message||e),'err')}}
   prog(1);if(usage.inp)log('Gemini 用量：輸入 '+usage.inp.toLocaleString()+' / 輸出 '+usage.out.toLocaleString()+' tokens');$('#go').disabled=false};
@@ -610,7 +697,8 @@ const JA=[
 ['Gemini 無法使用：','Gemini が使えません：'],['Google 翻譯無法使用','Google 翻訳が使えません'],['翻譯中繼還沒設定','翻訳サーバーが未設定です'],['頁數太多（','ページ数が多すぎます（'],[' 頁），請先拆成 150 頁以下',' ページ）。150 ページ以下に分割してください'],
 ['Gemini 用量：輸入 ','Gemini 使用量：入力 '],[' / 輸出 ',' / 出力 '],['版本 ','バージョン '],
 ['原文對照','対訳'],['_對照','_対訳'],['譯文','訳文'],['黃色＝Gemini 無法使用時改用 Google 翻譯，請特別檢查。紅色＝沒有翻到，保留原文。','黄色＝Gemini が使えず Google 翻訳を使用（要確認）。赤＝翻訳できず原文のまま。'],
-['全部由 Gemini 翻譯（已套用名詞對照表）。','すべて Gemini で翻訳（用語対照表を適用）。'],['中文','中国語']
+['全部由 Gemini 翻譯（已套用名詞對照表）。','すべて Gemini で翻訳（用語対照表を適用）。'],['AI 閱讀包（zip）','AI 閲覧パック（zip）'],['文件類型','文書タイプ'],['純文字文件','テキスト文書'],['規格書・合約','仕様書・契約書'],['簡報（PPT）','プレゼン（PPT）'],['設備照片・流程圖','設備写真・フロー図'],['圖片請勾選「AI 閱讀包（zip）」再開始','画像は「AI 閲覧パック（zip）」にチェックしてから開始してください'],['AI 閱讀包完成','AI 閲覧パック完了'],['_AI閱讀包','_AI閲覧パック'],
+['中文','中国語']
 ].sort((a,b)=>b[0].length-a[0].length);
 let UIL='zh';try{UIL=(LS&&LS.getItem('dt_ui'))||(/^ja/i.test(navigator.language)?'ja':'zh')}catch(e){}
 function U(t){if(UIL!=='ja'||!t)return t;for(const [a,b] of JA)if(t.includes(a))t=t.split(a).join(b);return t}
