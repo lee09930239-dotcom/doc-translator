@@ -77,7 +77,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <p class="sub">Word・Excel・PowerPoint・PDF ／ 中・日・英 互譯</p>
 
 <div id="drop" tabindex="0"><b>點這裡選檔案（電腦可直接拖進來）</b><small>.docx .xlsx .pptx .pdf .jpg .png（可一次多個）</small></div>
-<input id="pick" type="file" multiple accept=".docx,.xlsx,.pptx,.pdf,.jpg,.jpeg,.png" hidden>
+<input id="pick" type="file" multiple accept=".docx,.xlsx,.pptx,.pdf,.jpg,.jpeg,.png,.md,.markdown,.txt" hidden>
 <ul id="files"></ul>
 
 <div class="card">
@@ -130,7 +130,7 @@ button.sec{background:transparent;color:var(--acc);border:1px solid var(--line);
 <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <script>
 'use strict';
-const VERSION='2026-12-13a';
+const VERSION='2026-12-18a';
 const PDFJS='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/';
 // Gemini 經由 GAS 中繼。API 金鑰只放在 GAS 的「指令碼屬性」
 const PROXY='https://script.google.com/macros/s/AKfycbyuTRNI3wQTydAZys0XMwsDOtxHGudfwNmFIjbe02XAVO56z9_N29n-ziAnOJDSsKXuSw/exec'; // 文件翻譯專用 GAS 中繼
@@ -152,7 +152,7 @@ drop.ondragleave=()=>drop.classList.remove('on');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('on');addFiles(e.dataTransfer.files)};
 $('#pick').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 function extOf(n){return (n.split('.').pop()||'').toLowerCase()}
-function addFiles(list){for(const f of list){if(['docx','xlsx','pptx','pdf','jpg','jpeg','png'].includes(extOf(f.name)))files.push(f);else log('不支援的格式（舊版 .doc .xls .ppt 請先另存成新格式）：'+f.name,'warn')}renderFiles()}
+function addFiles(list){for(const f of list){if(['docx','xlsx','pptx','pdf','jpg','jpeg','png','md','markdown','txt'].includes(extOf(f.name)))files.push(f);else log('不支援的格式（舊版 .doc .xls .ppt 請先另存成新格式）：'+f.name,'warn')}renderFiles()}
 function renderFiles(){$('#files').innerHTML='';files.forEach((f,i)=>{const li=document.createElement('li');li.innerHTML='<span></span><span></span>';li.firstChild.textContent=f.name;li.lastChild.textContent=(f.size/1024).toFixed(0)+' KB ✕';li.lastChild.style.cursor='pointer';li.lastChild.onclick=()=>{files.splice(i,1);renderFiles()};$('#files').appendChild(li)});$('#go').disabled=!files.length}
 function log(t,c){const s=document.createElement('span');if(c)s.className=c;s.textContent=t+'\n';$('#log').appendChild(s);$('#log').scrollTop=1e9}
 function prog(p){$('#bar').style.width=Math.round(p*100)+'%'}
@@ -632,7 +632,29 @@ function pdfMd(pages,get,type){const out=[];
   return out.join('\n')}
 
 // ---------- 全体の流れ ----------
+// ---------- MD（Markdown）／文字檔 → PDF：開一個排好版的頁面，按「存成 PDF」用列印存檔（不上傳、不用 AI） ----------
+function mdInline(t){return t.replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g,'$1<i>$2</i>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2">$1</a>')}
+function mdToHtml(src){const esc=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');const L=src.replace(/\r\n?/g,'\n').split('\n');const out=[];let i=0;
+  const isRow=l=>/^\s*\|.*\|\s*$/.test(l),cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(c=>mdInline(esc(c.trim())));
+  while(i<L.length){let l=L[i];
+    if(/^\s*```/.test(l)){const b=[];i++;while(i<L.length&&!/^\s*```/.test(L[i]))b.push(esc(L[i++]));i++;out.push('<pre>'+b.join('\n')+'</pre>');continue}
+    if(!l.trim()){i++;continue}
+    let m;if(m=l.match(/^(#{1,6})\s+(.*)$/)){out.push('<h'+m[1].length+'>'+mdInline(esc(m[2]))+'</h'+m[1].length+'>');i++;continue}
+    if(/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)){out.push('<hr>');i++;continue}
+    if(isRow(l)&&i+1<L.length&&/^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(L[i+1])){const h=cells(l);i+=2;const rows=[];while(i<L.length&&isRow(L[i]))rows.push(cells(L[i++]));
+      out.push('<table><thead><tr>'+h.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table>');continue}
+    if(/^\s*>/.test(l)){const b=[];while(i<L.length&&/^\s*>/.test(L[i]))b.push(esc(L[i++].replace(/^\s*>\s?/,'')));out.push('<blockquote>'+mdInline(b.join('<br>'))+'</blockquote>');continue}
+    if(/^\s*([-*+]|\d+[.)])\s+/.test(l)){const ord=/^\s*\d/.test(l);const b=[];while(i<L.length&&/^\s*([-*+]|\d+[.)])\s+/.test(L[i])){const ind=L[i].match(/^\s*/)[0].length;b.push('<li style="margin-left:'+Math.min(6,Math.floor(ind/2))*1.2+'em">'+mdInline(esc(L[i].replace(/^\s*([-*+]|\d+[.)])\s+/,'')))+'</li>');i++}
+      out.push((ord?'<ol>':'<ul>')+b.join('')+(ord?'</ol>':'</ul>'));continue}
+    const b=[];while(i<L.length&&L[i].trim()&&!/^(#{1,6}\s|\s*```|\s*>|\s*([-*+]|\d+[.)])\s+)/.test(L[i])&&!isRow(L[i]))b.push(esc(L[i++]));if(!b.length){b.push(esc(L[i++]))}out.push('<p>'+mdInline(b.join('<br>'))+'</p>')}
+  return out.join('\n')}
+async function mdToPdf(f,base){log('讀取 '+f.name+' …');const txt=await f.text();const body=mdToHtml(txt);
+  const css='body{font:14px/1.7 -apple-system,"Hiragino Sans","Noto Sans TC","Noto Sans JP","Microsoft JhengHei","Meiryo",sans-serif;color:#111;margin:0;padding:24px;max-width:800px;margin:auto}h1{font-size:24px;border-bottom:2px solid #333;padding-bottom:4px}h2{font-size:19px;border-bottom:1px solid #aaa;padding-bottom:3px}h3{font-size:16px}h1,h2,h3,h4{margin:1.2em 0 .5em;page-break-after:avoid}p{margin:.6em 0}code{background:#f0f0f0;padding:1px 4px;border-radius:3px;font-size:.92em}pre{background:#f5f5f5;padding:10px;border-radius:6px;white-space:pre-wrap;word-break:break-all;font-size:12.5px;page-break-inside:avoid}blockquote{margin:.6em 0;padding:4px 12px;border-left:4px solid #bbb;color:#444;background:#fafafa}table{border-collapse:collapse;width:100%;margin:.8em 0;font-size:13px}th,td{border:1px solid #999;padding:5px 8px;vertical-align:top}th{background:#eee}tr{page-break-inside:avoid}hr{border:0;border-top:1px solid #aaa;margin:1.2em 0}ul,ol{padding-left:1.4em}a{color:#1a56c4}.bar{position:sticky;top:0;background:#1f6feb;color:#fff;padding:10px 14px;margin:-24px -24px 16px;display:flex;gap:10px;align-items:center}.bar button{font:inherit;padding:8px 14px;border:0;border-radius:8px;background:#fff;color:#1f6feb;font-weight:700}@media print{.bar{display:none}body{padding:0}}';
+  const title=base.replace(/[<>&"]/g,'');const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+css+'</style></head><body><div class="bar"><button onclick="print()">🖨 存成 PDF</button><span>在列印畫面選「儲存為 PDF」</span></div>'+body+'</body></html>';
+  const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='　👉 點這裡開啟「'+f.name+'」的 PDF 頁面，再按「🖨 存成 PDF」\n';a.style.cssText='color:#1f6feb;font-weight:700;display:inline-block;padding:6px 0';$('#log').appendChild(a);$('#log').scrollTop=1e9}
 async function processFile(f,opt){const kind=extOf(f.name),base=f.name.replace(/\.[^.]+$/,'');let tgt=opt.tgt;
+  if(['md','markdown','txt'].includes(kind)){await mdToPdf(f,base);return}
   if(['jpg','jpeg','png'].includes(kind)){if(!opt.aiPack)return log('　圖片請勾選「AI 閱讀包（zip）」再開始','warn');
     const name='images/'+f.name;await packZip(base+'_'+kind,'圖 1：'+name+' ／ 描述：（待補）',[[name,f]]);return}
   if(kind!=='pdf'){log('讀取 '+f.name+' …');const o=await officeOpen(f,kind);log('　找到 '+o.units.length+' 段文字');
