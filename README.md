@@ -1,3 +1,7 @@
+> **⚠ 2026-12-28 起停用，改用 AI 照規則做。資料沒有刪，預定保留到 2027-02-04 再決定要不要刪。需要的人請聯絡營業部。**
+>
+> 恢復方法：還原停用的那個 commit（`git revert`），或把網頁檔換回停用前的版本 `a8cd8df`（index.html）。
+
 # 文件翻譯工具 (doc-translator)
 
 Word・Excel・PowerPoint・PDF 的中日英翻譯網頁（GitHub Pages）＋ GAS 中繼（Gemini、Google 翻譯備援）。
